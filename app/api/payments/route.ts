@@ -14,9 +14,11 @@ export async function GET(request: NextRequest) {
     const url = new URL(req.url);
     const limit = Math.min(300, Math.max(1, Number(url.searchParams.get("limit") ?? 120)));
     const status = (url.searchParams.get("status") ?? "").trim();
+    const orderId = (url.searchParams.get("orderId") ?? "").trim();
 
     const query: any = { restaurantId: session.restaurantId };
     if (status) query.status = status;
+    if (orderId) query.orderId = orderId;
 
     const payments = await Payment.find(query)
       .select({

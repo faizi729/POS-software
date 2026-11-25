@@ -24,6 +24,8 @@ export const orderSchema = z.object({
   type: z.enum(ORDER_TYPES).default("dine_in"),
   status: z.enum(ORDER_STATUSES).default("draft"),
   tableNo: z.string().max(20).optional(),
+  /** Floor staff who took the order (validated server-side). */
+  waiterId: z.string().min(1).optional(),
   customer: z
     .object({
       name: z.string().max(80).optional(),

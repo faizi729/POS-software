@@ -345,14 +345,35 @@ export function BillCloneSettingsCard({ restaurantName, restaurantId, onTemplate
     }
     if (!clone) return;
     try {
+      // Always send what's in the editors — previously the structured JSON edits were
+      // dropped here and only the original OCR payload was saved.
+      const parsedStructured = JSON.parse(editStructured || "{}");
+      const parsedLayout = JSON.parse(editLayout || "null") ?? undefined;
+
+      if (templateId) {
+        const res = await fetch(`/api/bill/clone/${templateId}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ structured: parsedStructured, layout: parsedLayout })
+        });
+        const payload = (await res.json()) as { success: boolean; error?: string };
+        if (!res.ok || !payload?.success) {
+          setError(payload?.error ?? "Failed to save receipt template.");
+          return;
+        }
+        setClone({ ...clone, structured: parsedStructured });
+        setEditOpen(false);
+        return;
+      }
+
       const res = await fetch("/api/bill/clone/save", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           restaurantId,
           name: `${restaurantName} Receipt`,
-          structured: clone.structured,
-          layout: JSON.parse(editLayout || "null") ?? undefined
+          structured: parsedStructured,
+          layout: parsedLayout
         })
       });
       const payload = (await res.json()) as { success: boolean; data?: { id?: string }; error?: string };
@@ -361,6 +382,7 @@ export function BillCloneSettingsCard({ restaurantName, restaurantId, onTemplate
         return;
       }
       setTemplateId(payload.data.id);
+      setClone({ ...clone, structured: parsedStructured });
       try {
         onTemplateSaved?.(payload.data.id);
       } catch {}

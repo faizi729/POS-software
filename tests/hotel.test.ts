@@ -7,6 +7,15 @@ import { financialYear, formatInvoiceNumber } from "../lib/hotel/invoice-format.
 import { percentOf, roundPaise, sumPaise, toPaise, toRupees } from "../lib/hotel/money.ts";
 import { DEFAULT_GST_SLABS, nightTax, normalizeSlabs, slabPercentFor, stayTax } from "../lib/hotel/tax.ts";
 import { roomState, roomStateCounts, type RoomState } from "../lib/hotel/room-status.ts";
+import { slugify } from "../lib/utils/slug.ts";
+
+test("slug: derives from the name and never returns empty", () => {
+  assert.equal(slugify("Paneer Tikka"), "paneer-tikka");
+  assert.equal(slugify("  Veg  Fried Rice!! "), "veg-fried-rice");
+  assert.equal(slugify("Café Latte"), "cafe-latte");
+  assert.equal(slugify(""), "item");
+  assert.equal(slugify("!!!"), "item");
+});
 
 test("money: paise <-> rupees round-trips without drift", () => {
   assert.equal(toPaise(3000), 300_000);

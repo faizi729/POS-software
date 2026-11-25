@@ -10,6 +10,8 @@ type CartItem = {
   price: number;
   quantity: number;
   notes?: string;
+  /** Menu tags (Veg / Spicy / category). Always normalised to an array by addItem. */
+  tags?: string[];
 };
 
 type OrderStore = {
@@ -62,7 +64,7 @@ export const useOrderStore = create<OrderStore>((set) => ({
         ? state.items.map((entry) =>
             entry.key === item.key ? { ...entry, quantity: entry.quantity + 1 } : entry
           )
-        : [...state.items, { ...item, quantity: 1 }];
+        : [...state.items, { ...item, quantity: 1, tags: item.tags ?? [] }];
 
       return { items, ...deriveTotals({ items, taxMode: state.taxMode, gstEnabled: state.gstEnabled, gstRatePercent: state.gstRatePercent }) };
     }),

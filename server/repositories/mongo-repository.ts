@@ -4,6 +4,7 @@ import { connectToDatabase } from "@/lib/db/connect";
 import { ItemAddon, ItemAddonGroup, ItemVariant, MenuCategory, MenuItem, Order, Payment, Restaurant } from "@/models";
 import { derivePaymentStatus } from "@/server/services/payment-status";
 import { menuItemSchema } from "@/lib/validators/menu";
+import { slugify } from "@/lib/utils/slug";
 mongoose.set("debug", process.env.MONGOOSE_DEBUG === "true");
 type CategoryInput = {
   restaurantId: string;
@@ -20,6 +21,8 @@ type OrderInput = {
   type: string;
   status: string;
   tableNo?: string;
+  waiterId?: string;
+  waiterName?: string;
   tokenNumber?: number;
   customer: {
     name?: string;
@@ -148,6 +151,8 @@ function serializeOrder(order: any) {
     type: order.type,
     status: order.status,
     tableNo: order.tableNo ?? "",
+    waiterId: order.waiterId ? order.waiterId.toString() : "",
+    waiterName: order.waiterName ?? "",
     customer: {
       name: order.customer?.name ?? "",
       phone: order.customer?.phone ?? ""
@@ -296,7 +301,7 @@ export async function createMenuItem(
     restaurantId: toId(input.restaurantId),
     categoryId: toId(input.categoryId),
     name: input.name,
-    slug: input.slug,
+    slug: input.slug?.trim() || slugify(input.name),
     description: input.description,
     imageUrl: input.imageUrl,
     price: input.price,
@@ -494,6 +499,8 @@ export async function createOrder(input: OrderInput) {
     type: input.type,
     status: input.status,
     tableNo: input.tableNo,
+    waiterId: input.waiterId ? toId(input.waiterId) : undefined,
+    waiterName: input.waiterName,
     customer: input.customer,
     items: input.items.map((item) => ({
       menuItemId: toId(item.menuItemId),
@@ -531,7 +538,7 @@ export async function updateOrder(
   restaurantId: string,
   input: Partial<
     Pick<OrderInput, "status" | "paymentStatus" | "tableNo" | "type" | "customer" | "items" | "pricing">
-  >
+  > & { waiterId?: string | null; waiterName?: string }
 ) {
   await connectToDatabase();
 
@@ -589,6 +596,14 @@ export async function updateOrder(
 
   if (input.pricing) {
     order.pricing = input.pricing as any;
+  }
+
+  if (typeof input.waiterId !== "undefined") {
+    order.waiterId = input.waiterId ? toId(input.waiterId) : undefined;
+  }
+
+  if (typeof input.waiterName !== "undefined") {
+    order.waiterName = input.waiterName || undefined;
   }
 
   await order.save();

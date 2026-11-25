@@ -7,7 +7,13 @@ const orderItemSchema = new Schema(
     priceSnapshot: { type: Number, required: true, min: 0 },
     quantity: { type: Number, required: true, min: 1 },
     notes: { type: String, trim: true },
-    lineTotal: { type: Number, required: true, min: 0 }
+    lineTotal: { type: Number, required: true, min: 0 },
+    /** Which KOT carried this line to the kitchen (null/undefined = not sent yet). */
+    kotNumber: { type: Number, min: 0 },
+    /** Staff meal / complimentary: billed at 0 and excluded from revenue. */
+    isComplimentary: { type: Boolean, default: false },
+    /** Who marked it complimentary (audit). */
+    compedBy: { type: Schema.Types.ObjectId, ref: "User" }
   },
   { _id: true }
 );
@@ -24,6 +30,9 @@ const orderSchema = new Schema(
       default: "draft"
     },
     tableNo: { type: String, trim: true },
+    /** Who took the order (snapshot of the name so history survives renames). */
+    waiterId: { type: Schema.Types.ObjectId, ref: "Waiter", index: true },
+    waiterName: { type: String, trim: true },
     customer: {
       name: String,
       phone: String
@@ -37,6 +46,10 @@ const orderSchema = new Schema(
       grandTotal: { type: Number, required: true, min: 0 }
     },
     tokenNumber: { type: Number, default: 0 },
+    /** How many KOTs have been fired for this order (running orders increment). */
+    kotCount: { type: Number, default: 0, min: 0 },
+    /** Value of complimentary (staff) lines, for reporting only — never billed. */
+    complimentaryTotal: { type: Number, default: 0, min: 0 },
     paymentStatus: {
       type: String,
       enum: ["unpaid", "partial", "paid", "refunded"],

@@ -1,4 +1,6 @@
 import { InferSchemaType, Model, Schema, model, models } from "mongoose";
+
+import { slugify } from "@/lib/utils/slug";
 import crypto from "node:crypto";
 
 const menuItemSchema = new Schema(
@@ -67,6 +69,15 @@ function generateSku(): string {
   const rand = crypto.randomBytes(6).toString("base64url").slice(0, 8);
   return `item-${rand}`;
 }
+
+/** Never let a missing slug reach validation: derive it from the name. */
+menuItemSchema.pre("validate", function (next) {
+  const doc = this as unknown as { slug?: string; name?: string };
+  if (!doc.slug || !String(doc.slug).trim()) {
+    doc.slug = slugify(doc.name ?? "");
+  }
+  next();
+});
 
 menuItemSchema.pre("save", async function (next) {
   // @ts-ignore

@@ -103,11 +103,14 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
           },
           { href: "/inventory", label: "Inventory", badge: "" },
           { href: "/payments", label: "Payments", badge: `${badge.payments}` },
+    { href: "/invoices", label: "Invoices", badge: "" },
           { href: "/crm", label: "CRM", badge: "" },
           { href: "/insights", label: "Insights", badge: "" },
           { href: "/whatsapp", label: "WhatsApp", badge: "" },
           { href: "/reports", label: "Reports", badge: "" },
-          { href: "/templates", label: "Templates", badge: "6" }
+          { href: "/templates", label: "Templates", badge: "6" },
+          { href: "/waiters", label: "Waiters", badge: "" },
+          { href: "/waiter", label: "Take order", badge: "" }
         ] satisfies NavigationItem[])
       : []),
     ...(modules.includes("rooms") ? [{ href: "/hotel", label: "Hotel", badge: "" } satisfies NavigationItem] : []),

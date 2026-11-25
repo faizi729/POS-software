@@ -1,10 +1,10 @@
 import { NextRequest } from "next/server";
 
-import { ok, handleRouteError } from "@/lib/api/response";
+import { fail, ok, handleRouteError } from "@/lib/api/response";
 import { withAuth } from "@/lib/auth/with-auth";
 import { connectToDatabase } from "@/lib/db/connect";
 import { orderSchema } from "@/lib/validators/order";
-import { Order, Restaurant } from "@/models";
+import { Order, Restaurant, Table, Waiter } from "@/models";
 import { createOrder, getRestaurantBundle } from "@/server/repositories/mongo-repository";
 import { generateOrderNumber } from "@/server/services/order-number";
 import { generateDailyToken } from "@/server/services/daily-token";
@@ -29,6 +29,8 @@ export async function GET(request: NextRequest) {
         type: 1,
         status: 1,
         tableNo: 1,
+        waiterId: 1,
+        waiterName: 1,
         customer: 1,
         items: 1,
         pricing: 1,
@@ -49,6 +51,8 @@ export async function GET(request: NextRequest) {
       status: order.status,
       paymentStatus: order.paymentStatus,
       tableNo: order.tableNo ?? "",
+      waiterId: order.waiterId ? String(order.waiterId) : "",
+      waiterName: order.waiterName ?? "",
       customer: { name: order.customer?.name ?? "", phone: order.customer?.phone ?? "" },
       items: (order.items ?? []).map((it: any) => ({
         nameSnapshot: it.nameSnapshot,
@@ -85,7 +89,29 @@ export async function POST(request: NextRequest) {
       createdBy: session.userId
     });
 
-    const order = await createOrder({ ...payload, tokenNumber });
+    const waiter = payload.waiterId
+      ? await Waiter.findOne({
+          _id: payload.waiterId,
+          restaurantId: session.restaurantId,
+          isActive: true
+        })
+          .select("name")
+          .lean()
+      : null;
+    if (payload.waiterId && !waiter) return fail("Waiter not found", 404);
+
+    const order = await createOrder({ ...payload, waiterName: waiter?.name, tokenNumber });
+
+    // The server owns the floor: any order with a table occupies that table right here,
+    // so it can't depend on a client-side PATCH that a stale bundle might skip.
+    if (payload.tableNo) {
+      const orderId = (order as { id?: string }).id;
+      await Table.findOneAndUpdate(
+        { restaurantId: session.restaurantId, number: payload.tableNo },
+        { $set: { status: "occupied", currentOrderId: orderId } }
+      ).catch(() => undefined);
+    }
+
     return ok(order, { status: 201 });
   })(request, {} as any);
 }

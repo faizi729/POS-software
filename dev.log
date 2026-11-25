@@ -9,59 +9,49 @@
 
  ✓ Starting...
  ✓ Ready in 2.3s
- ○ Compiling /api/auth/login ...
- ✓ Compiled /api/auth/login in 4.2s (502 modules)
- POST /api/auth/login 200 in 8662ms
- ○ Compiling /hotel ...
- ✓ Compiled /hotel in 4.6s (1799 modules)
- GET /hotel 200 in 5557ms
- ✓ Compiled /hotel/rates in 358ms (1787 modules)
- GET /hotel/rates 200 in 845ms
- ✓ Compiled /hotel/reports in 293ms (1797 modules)
- GET /hotel/reports 200 in 887ms
- ○ Compiling /hotel/maintenance ...
- ✓ Compiled /hotel/maintenance in 848ms (1805 modules)
- GET /hotel/maintenance 200 in 1468ms
- ○ Compiling /reports ...
- ✓ Compiled /reports in 4.7s (2820 modules)
- GET /reports 200 in 7749ms
- ○ Compiling /rooms ...
- ✓ Compiled /rooms in 6.2s (2830 modules)
- GET /rooms 200 in 7508ms
- ✓ Compiled in 1628ms (1224 modules)
- ✓ Compiled in 365ms (1224 modules)
- ✓ Compiled in 1312ms (1224 modules)
- ✓ Compiled in 295ms (1224 modules)
- ✓ Compiled in 724ms (1224 modules)
- ✓ Compiled in 316ms (1224 modules)
- ✓ Compiled in 671ms (1224 modules)
- ✓ Compiled in 385ms (1224 modules)
- ✓ Compiled in 514ms (1224 modules)
- ✓ Compiled in 520ms (1224 modules)
- ✓ Compiled in 628ms (1224 modules)
- ✓ Compiled in 630ms (1224 modules)
- ○ Compiling /api/auth/login ...
- ✓ Compiled /api/auth/login in 809ms (307 modules)
- POST /api/auth/login 200 in 1719ms
- ○ Compiling /hotel ...
- ✓ Compiled /hotel in 2.2s (2292 modules)
- GET /hotel 200 in 3676ms
- ○ Compiling /rooms ...
- ✓ Compiled /rooms in 864ms (2302 modules)
- GET /rooms 200 in 2174ms
- ✓ Compiled in 546ms (1224 modules)
- ○ Compiling /dashboard ...
- ✓ Compiled /dashboard in 3s (2811 modules)
-The width(-1) and height(-1) of chart should be greater than 0,
-       please check the style of container, or the props width(100%) and height(100%),
-       or add a minWidth(0) or minHeight(undefined) or use aspect(undefined) to control the
-       height and width.
- GET /dashboard 200 in 4499ms
- ○ Compiling /hotel/rates ...
- ✓ Compiled /hotel/rates in 545ms (1599 modules)
- GET /hotel/rates 200 in 1333ms
- ○ Compiling /hotel/reports ...
- ✓ Compiled /hotel/reports in 835ms (2825 modules)
- GET /hotel/reports 200 in 1903ms
- ✓ Compiled in 632ms (1232 modules)
- ✓ Compiled in 503ms (1232 modules)
+ ○ Compiling /api/orders ...
+ ✓ Compiled /api/orders in 772ms (452 modules)
+ ✓ Compiled /api/tables in 282ms (454 modules)
+ GET /api/orders 200 in 4119ms
+ GET /api/tables 200 in 2595ms
+ ✓ Compiled /api/auth/login in 345ms (516 modules)
+ POST /api/auth/login 200 in 906ms
+ ✓ Compiled /api/waiters in 202ms (520 modules)
+ POST /api/waiters 201 in 728ms
+ GET /api/waiters 200 in 289ms
+ POST /api/orders 201 in 442ms
+ ✓ Compiled /api/orders/[id]/kot in 121ms (523 modules)
+ GET /api/orders 200 in 222ms
+ GET /api/tables 200 in 288ms
+ POST /api/orders/6b05878497bc4e0bab13f3a3/kot 409 in 1471ms
+ GET /api/tables 200 in 297ms
+ GET /api/orders 200 in 165ms
+ GET /api/orders 200 in 2123ms
+ GET /api/tables 200 in 2001ms
+ GET /api/orders 200 in 220ms
+ GET /api/tables 200 in 284ms
+ GET /api/orders 200 in 202ms
+ GET /api/tables 200 in 264ms
+ GET /api/orders 200 in 257ms
+ GET /api/tables 200 in 331ms
+ GET /api/orders 200 in 228ms
+ GET /api/tables 200 in 277ms
+ GET /api/orders 200 in 583ms
+ GET /api/tables 200 in 301ms
+ GET /api/orders 200 in 209ms
+ GET /api/tables 200 in 301ms
+ GET /api/orders 200 in 189ms
+ GET /api/tables 200 in 239ms
+ GET /api/orders 200 in 216ms
+ GET /api/tables 200 in 275ms
+ GET /api/tables 200 in 231ms
+ GET /api/orders 200 in 207ms
+ GET /api/tables 200 in 266ms
+ GET /api/orders 200 in 224ms
+ GET /api/orders 200 in 2368ms
+ GET /api/tables 200 in 444ms
+ GET /api/orders 200 in 347ms
+ GET /api/tables 200 in 354ms
+ GET /api/tables 200 in 433ms
+ GET /api/orders 200 in 443ms
+[?25h

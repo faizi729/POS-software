@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { cn } from "@/lib/utils/cn";
+import { formatCurrency } from "@/lib/utils/format";
 import { toast } from "@/lib/toast";
 
 type TableStatus = "available" | "occupied" | "reserved" | "cleaning";
@@ -189,7 +190,8 @@ export function TablePickerModal({
             <p className="label-text">{section}</p>
             <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-4">
               {sectionTables.map((table) => {
-                const disabled = table.status === "occupied" || table.status === "cleaning";
+                // Occupied tables stay selectable: that's how you add to a running bill.
+                const disabled = table.status === "cleaning";
                 const selected = currentTableNo === table.number;
                 return (
                   <button
@@ -206,6 +208,11 @@ export function TablePickerModal({
                   >
                     <p className="text-lg font-bold">Table {table.number}</p>
                     {table.label ? <p className="text-xs">{table.label}</p> : null}
+                    {table.currentOrderId ? (
+                      <p className="mt-1 text-xs font-semibold">
+                        {table.currentOrderId.orderNumber} · {formatCurrency(table.currentOrderId.pricing?.grandTotal ?? 0)}
+                      </p>
+                    ) : null}
                     <div className="mt-2 flex items-center justify-between">
                       <span className="inline-flex items-center gap-1 text-xs">
                         <Users className="h-3.5 w-3.5" /> {table.capacity}

@@ -204,17 +204,21 @@ export function TableStatusBar() {
   }
 
   return (
-    <div className="rounded-2xl border border-border-subtle bg-bg-elevated p-4">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm font-semibold text-text-primary">Tables</p>
-        <Button variant="secondary" className="h-9 rounded-xl cursor-pointer" onClick={() => setShowCreate((v) => !v)}>
-          <Plus className="mr-1 h-4 w-4" />
+    <div className="rounded-2xl border border-border-subtle bg-bg-elevated px-3 py-2.5">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-text-secondary">Tables</p>
+        <Button
+          variant="secondary"
+          className="h-8 cursor-pointer rounded-lg px-2.5 text-xs"
+          onClick={() => setShowCreate((v) => !v)}
+        >
+          <Plus className="mr-1 h-3.5 w-3.5" />
           {showCreate ? "Close" : "Create Table"}
         </Button>
       </div>
 
       {showCreate ? (
-        <div className="mb-3 grid gap-2 rounded-2xl border border-border-subtle bg-bg-surface p-3 md:grid-cols-5">
+        <div className="mb-2 grid gap-1.5 rounded-xl border border-border-subtle bg-bg-surface p-2 md:grid-cols-5 [&_input]:h-9 [&_input]:rounded-xl [&_input]:text-xs">
           <div className="space-y-1">
             <p className="text-xs font-semibold text-text-secondary">Number</p>
             <Input
@@ -250,7 +254,7 @@ export function TableStatusBar() {
             />
           </div>
           <Button
-            className="h-10 rounded-xl bg-accent-primary hover:bg-accent-primary-hover cursor-pointer"
+            className="h-9 rounded-xl bg-accent-primary hover:bg-accent-primary-hover cursor-pointer text-xs"
             disabled={creating}
             onClick={() => void createTable()}
           >
@@ -259,7 +263,7 @@ export function TableStatusBar() {
         </div>
       ) : null}
 
-      <div className="flex gap-2 overflow-x-auto pb-1">
+      <div className="flex gap-1.5 overflow-x-auto pb-0.5">
         {tables.map((table) => (
           <div key={table.id} className="relative">
             <button
@@ -268,7 +272,7 @@ export function TableStatusBar() {
                 setActivePopoverId((prev) => (prev === table.id ? null : table.id));
               }}
               className={cn(
-                "whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold transition",
+                "whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-semibold transition",
                 pillStyles[table.status],
                 "hover:opacity-85"
               )}
@@ -284,23 +288,18 @@ export function TableStatusBar() {
           const activeTable = tables.find((table) => table.id === activePopoverId);
           if (!activeTable) return null;
           return (
-            <div className="mt-3 rounded-2xl border border-border-subtle bg-white p-3">
-              <div className="flex items-center justify-between gap-3">
+            <div className="mt-2 rounded-xl border border-border-subtle bg-white p-2.5">
+              <div className="flex items-center justify-between gap-2">
                 <div>
                   <p className="text-sm font-semibold text-text-primary">Table {activeTable.number}</p>
                   {activeTable.label ? (
                     <p className="text-xs text-text-secondary">Label: {activeTable.label}</p>
                   ) : null}
                   {activeTable.currentOrderId ? (
-                    <>
-                      <p className="text-xs text-text-secondary">{activeTable.currentOrderId.orderNumber}</p>
-                      <p className="mt-0.5 text-xs text-text-secondary">
-                        Token #{activeTable.currentOrderId.tokenNumber || "-"}
-                      </p>
-                      <p className="mt-0.5 text-xs text-text-secondary">
-                        Total {formatCurrency(activeTable.currentOrderId.pricing?.grandTotal ?? 0)}
-                      </p>
-                    </>
+                    <p className="text-xs text-text-secondary">
+                      {activeTable.currentOrderId.orderNumber} · Token #{activeTable.currentOrderId.tokenNumber || "-"} ·{" "}
+                      {formatCurrency(activeTable.currentOrderId.pricing?.grandTotal ?? 0)}
+                    </p>
                   ) : (
                     <p className="text-xs text-text-secondary capitalize">Status: {activeTable.status}</p>
                   )}

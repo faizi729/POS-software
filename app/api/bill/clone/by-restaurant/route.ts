@@ -1,4 +1,4 @@
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { ok, handleRouteError } from "@/lib/api/response";
 import { connectToDatabase } from "@/lib/db/connect";
 import { ReceiptTemplate } from "@/models";
@@ -11,9 +11,11 @@ export async function GET(request: NextRequest) {
       .sort({ updatedAt: -1 })
       .lean();
     if (!doc) {
-      return ok({ error: "Not found" }, { status: 404 });
+      const missing = ok({ error: "Not found" }, { status: 404 });
+      (missing as NextResponse).headers.set("Cache-Control", "no-store, max-age=0");
+      return missing;
     }
-    return ok({
+    const res = ok({
       id: String(doc._id),
       restaurantId: String(doc.restaurantId),
       name: doc.name,
@@ -21,6 +23,9 @@ export async function GET(request: NextRequest) {
       layout: doc.layout,
       updatedAt: doc.updatedAt
     });
+    // Templates are edited in Settings — never serve a cached copy to the POS.
+    (res as NextResponse).headers.set("Cache-Control", "private, no-store, max-age=0");
+    return res;
   })(request, {} as any);
 }
 

@@ -1,6 +1,7 @@
 import { Types } from "mongoose";
 
 import { connectToDatabase } from "@/lib/db/connect";
+import { slugify } from "@/lib/utils/slug";
 import {
   Combo,
   InventoryMapping,
@@ -639,7 +640,7 @@ export async function createAdvancedMenuItem(input: AdvancedMenuItemInput) {
     categoryId: toId(input.categoryId),
     subcategoryId: input.subcategoryId ? toId(input.subcategoryId) : undefined,
     name: input.name,
-    slug: input.slug,
+    slug: input.slug?.trim() || slugify(input.name),
     sku: input.sku?.trim() || undefined,
     description: input.description,
     imageUrl: input.imageUrl,

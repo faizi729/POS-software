@@ -117,19 +117,37 @@ function toDateStr(d: Date) {
 function presetRange(preset: string): { start: string; end: string } {
   const now = new Date();
   const end = toDateStr(now);
-  if (preset === "today") return { start: end, end };
-  if (preset === "week") {
+  const daysAgo = (days: number) => {
     const s = new Date(now);
-    s.setDate(s.getDate() - 6);
-    return { start: toDateStr(s), end };
+    s.setDate(s.getDate() - days);
+    return toDateStr(s);
+  };
+  const monthStart = (offset: number) => toDateStr(new Date(now.getFullYear(), now.getMonth() + offset, 1));
+  const monthEnd = (offset: number) => toDateStr(new Date(now.getFullYear(), now.getMonth() + offset + 1, 0));
+
+  switch (preset) {
+    case "today":
+      return { start: end, end };
+    case "week": // rolling 7 days
+      return { start: daysAgo(6), end };
+    case "biweekly": // rolling 14 days
+      return { start: daysAgo(13), end };
+    case "month": // this month to date
+      return { start: monthStart(0), end };
+    case "lastMonth":
+      return { start: monthStart(-1), end: monthEnd(-1) };
+    case "last2Months":
+      return { start: monthStart(-2), end };
+    case "last3Months":
+      return { start: monthStart(-3), end };
+    case "last6Months":
+      return { start: monthStart(-6), end };
+    case "year":
+      return { start: `${now.getFullYear()}-01-01`, end };
+    case "30days":
+    default:
+      return { start: daysAgo(29), end };
   }
-  if (preset === "month") {
-    return { start: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`, end };
-  }
-  // last 30 days
-  const s = new Date(now);
-  s.setDate(s.getDate() - 29);
-  return { start: toDateStr(s), end };
 }
 
 function downloadCsv(filename: string, headers: string[], rows: string[][]) {
@@ -343,6 +361,7 @@ export function ReportsPageClient() {
           setEndDate={setEndDate}
           setPaymentMethod={setPaymentMethod}
           onApply={() => fetchSales()}
+          onPreset={applyPreset}
         />
       ) : null}
 
@@ -842,7 +861,8 @@ function SalesTab({
   setStartDate,
   setEndDate,
   setPaymentMethod,
-  onApply
+  onApply,
+  onPreset
 }: {
   data: SalesReport | null;
   startDate: string;
@@ -852,7 +872,21 @@ function SalesTab({
   setEndDate: (v: string) => void;
   setPaymentMethod: (v: string) => void;
   onApply: () => void;
+  onPreset: (preset: string) => void;
 }) {
+  const [preset, setPreset] = useState("30days");
+  const [sortKey, setSortKey] = useState<"date" | "revenue" | "orders">("date");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+
+  const rows = data
+    ? [...data.dailySales].sort((a, b) => {
+        const dir = sortDir === "asc" ? 1 : -1;
+        if (sortKey === "date") return a.date.localeCompare(b.date) * dir;
+        if (sortKey === "revenue") return (a.revenue - b.revenue) * dir;
+        return (a.orders - b.orders) * dir;
+      })
+    : [];
+
   function exportCsv() {
     if (!data) return;
     const headers = ["Date", "Revenue", "Orders", "Tax"];
@@ -868,12 +902,39 @@ function SalesTab({
           <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
             <div className="flex flex-wrap items-end gap-3">
               <div className="space-y-1">
+                <p className="text-xs font-semibold text-text-secondary">Range</p>
+                <select
+                  className="h-10 rounded-xl border border-border-subtle bg-white px-3 text-sm text-text-primary outline-none"
+                  value={preset}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    setPreset(value);
+                    if (value !== "custom") onPreset(value);
+                  }}
+                >
+                  <option value="30days">Last 30 days</option>
+                  <option value="today">Today</option>
+                  <option value="week">Last 7 days (weekly)</option>
+                  <option value="biweekly">Last 14 days (bi-weekly)</option>
+                  <option value="month">This month</option>
+                  <option value="lastMonth">Last month</option>
+                  <option value="last2Months">Last 2 months</option>
+                  <option value="last3Months">Last 3 months</option>
+                  <option value="last6Months">Last 6 months</option>
+                  <option value="year">This year</option>
+                  <option value="custom">Custom dates</option>
+                </select>
+              </div>
+              <div className="space-y-1">
                 <p className="text-xs font-semibold text-text-secondary">Start date</p>
                 <input
                   type="date"
                   className="h-10 rounded-xl border border-border-subtle bg-white px-3 text-sm text-text-primary outline-none"
                   value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
+                  onChange={(e) => {
+                    setPreset("custom");
+                    setStartDate(e.target.value);
+                  }}
                 />
               </div>
               <div className="space-y-1">
@@ -882,7 +943,10 @@ function SalesTab({
                   type="date"
                   className="h-10 rounded-xl border border-border-subtle bg-white px-3 text-sm text-text-primary outline-none"
                   value={endDate}
-                  onChange={(e) => setEndDate(e.target.value)}
+                  onChange={(e) => {
+                    setPreset("custom");
+                    setEndDate(e.target.value);
+                  }}
                 />
               </div>
               <div className="space-y-1">
@@ -897,6 +961,25 @@ function SalesTab({
                   <option value="card">Card</option>
                   <option value="upi">UPI</option>
                   <option value="wallet">Wallet</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <p className="text-xs font-semibold text-text-secondary">Sort by</p>
+                <select
+                  className="h-10 rounded-xl border border-border-subtle bg-white px-3 text-sm text-text-primary outline-none"
+                  value={`${sortKey}:${sortDir}`}
+                  onChange={(e) => {
+                    const [key, dir] = e.target.value.split(":") as ["date" | "revenue" | "orders", "asc" | "desc"];
+                    setSortKey(key);
+                    setSortDir(dir);
+                  }}
+                >
+                  <option value="date:desc">Date · newest first</option>
+                  <option value="date:asc">Date · oldest first</option>
+                  <option value="revenue:desc">Revenue · high to low</option>
+                  <option value="revenue:asc">Revenue · low to high</option>
+                  <option value="orders:desc">Orders · high to low</option>
+                  <option value="orders:asc">Orders · low to high</option>
                 </select>
               </div>
               <Button onClick={onApply} className="h-10 bg-accent-primary hover:bg-accent-primary-hover">
@@ -937,14 +1020,14 @@ function SalesTab({
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {data.dailySales.length === 0 ? (
+                  {rows.length === 0 ? (
                     <TableRow>
                       <TableCell colSpan={4} className="py-8 text-center text-text-secondary">
                         No sales in this date range.
                       </TableCell>
                     </TableRow>
                   ) : (
-                    data.dailySales.map((d) => (
+                    rows.map((d) => (
                       <TableRow key={d.date}>
                         <TableCell className="font-semibold text-text-primary">{shortDate(d.date)}</TableCell>
                         <TableCell className="text-right font-medium text-text-primary">{formatCurrency(d.revenue)}</TableCell>

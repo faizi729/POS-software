@@ -4,6 +4,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
 import {
+  ClipboardList,
   BarChart3,
   BedDouble,
   Brain,
@@ -11,6 +12,7 @@ import {
   ChefHat,
   ChevronRight,
   CreditCard,
+  FileText,
   LayoutTemplate,
   LogOut,
   Menu,
@@ -28,7 +30,7 @@ import {
   Wrench,
   X
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils/cn";
@@ -46,6 +48,9 @@ export type NavHref =
   | "/whatsapp"
   | "/reports"
   | "/templates"
+  | "/waiters"
+  | "/waiter"
+  | "/invoices"
   | "/rooms"
   | "/banquet"
   | "/hotel"
@@ -74,6 +79,9 @@ const icons: Record<NavHref, React.ComponentType<{ className?: string }>> = {
   "/whatsapp": MessageCircle,
   "/reports": PieChart,
   "/templates": LayoutTemplate,
+  "/waiters": Users,
+  "/waiter": ClipboardList,
+  "/invoices": FileText,
   "/rooms": BedDouble,
   "/banquet": PartyPopper,
   "/hotel": BedDouble,
@@ -156,6 +164,24 @@ export function AppShellClient({
 }) {
   const pathname = usePathname();
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+
+  // Remember the operator's choice across reloads (read after mount to avoid hydration mismatch).
+  useEffect(() => {
+    try {
+      setSidebarCollapsed(window.localStorage.getItem("pos.sidebarCollapsed") === "1");
+    } catch {
+      // storage blocked: stay expanded
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("pos.sidebarCollapsed", sidebarCollapsed ? "1" : "0");
+    } catch {
+      // storage blocked: nothing to persist
+    }
+  }, [sidebarCollapsed]);
   const startRouteLoading = useUiStore((s) => s.startRouteLoading);
 
   const activeNavigation = pathname.startsWith("/banquet")
@@ -241,8 +267,13 @@ export function AppShellClient({
           </div>
         ) : null}
 
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,17rem)_minmax(0,1fr)]">
-          <aside className="hidden lg:sticky lg:top-6 lg:block lg:self-start">
+        <div
+          className={cn(
+            "grid gap-6",
+            sidebarCollapsed ? "lg:grid-cols-[minmax(0,1fr)]" : "lg:grid-cols-[minmax(0,17rem)_minmax(0,1fr)]"
+          )}
+        >
+          <aside className={cn("hidden lg:sticky lg:top-6 lg:self-start", sidebarCollapsed ? "lg:hidden" : "lg:block")}>
             <div className="surface-card p-3">
               <div className="mb-3 flex items-center gap-2 px-2">
                 <span className="grid size-9 place-items-center rounded-xl border border-border-subtle bg-white shadow-soft">
@@ -303,8 +334,16 @@ export function AppShellClient({
                   size="icon"
                   variant="secondary"
                   className="cursor-pointer"
-                  onClick={() => setIsDrawerOpen(true)}
-                  aria-label="Open navigation menu"
+                  onClick={() => {
+                    // Desktop: collapse/expand the sidebar. Small screens: open the drawer.
+                    if (window.matchMedia("(min-width: 1024px)").matches) {
+                      setSidebarCollapsed((current) => !current);
+                      return;
+                    }
+                    setIsDrawerOpen(true);
+                  }}
+                  aria-label={sidebarCollapsed ? "Show navigation sidebar" : "Hide navigation sidebar"}
+                  aria-expanded={!sidebarCollapsed}
                 >
                   <Menu className="h-4 w-4" />
                 </Button>

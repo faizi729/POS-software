@@ -1,8 +1,10 @@
 import { NextRequest } from "next/server";
 
-import { ok, handleRouteError } from "@/lib/api/response";
+import { ok, fail, handleRouteError } from "@/lib/api/response";
 import { withAuth } from "@/lib/auth/with-auth";
 import { ORDER_STATUSES, ORDER_TYPES, PAYMENT_ORDER_STATUSES } from "@/lib/constants/roles";
+import { connectToDatabase } from "@/lib/db/connect";
+import { Table, Waiter } from "@/models";
 import { deleteOrder, getOrderById, updateOrder } from "@/server/repositories/mongo-repository";
 import { z } from "zod";
 
@@ -11,6 +13,7 @@ const orderUpdateSchema = z.object({
   paymentStatus: z.enum(PAYMENT_ORDER_STATUSES).optional(),
   tableNo: z.string().max(20).optional(),
   type: z.enum(ORDER_TYPES).optional(),
+  waiterId: z.string().min(1).optional(),
   customer: z
     .object({
       name: z.string().max(80).optional(),
@@ -67,7 +70,38 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
     const { id } = await context.params;
     const body = await request.json();
     const payload = orderUpdateSchema.parse(body);
-    const order = await updateOrder(id, session.restaurantId, payload);
+    await connectToDatabase();
+
+    // Resolve the waiter's display name server-side so the order always shows who took it.
+    let waiterName: string | undefined;
+    if (payload.waiterId) {
+      const waiter = await Waiter.findOne({
+        _id: payload.waiterId,
+        restaurantId: session.restaurantId,
+        isActive: true
+      })
+        .select("name")
+        .lean();
+      if (!waiter) return fail("Waiter not found", 404);
+      waiterName = waiter.name;
+    }
+
+    const order = await updateOrder(id, session.restaurantId, {
+      ...payload,
+      ...(waiterName ? { waiterName } : {})
+    });
+
+    // A cancelled order must never leave its table blocked.
+    if (payload.status === "cancelled") {
+      const tableNo = payload.tableNo || (order as { tableNo?: string }).tableNo;
+      if (tableNo) {
+        await Table.findOneAndUpdate(
+          { restaurantId: session.restaurantId, number: tableNo },
+          { $set: { status: "available", currentOrderId: null } }
+        ).catch(() => undefined);
+      }
+    }
+
     return ok(order);
   })(request, context);
 }

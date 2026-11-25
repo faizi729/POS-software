@@ -49,7 +49,7 @@ type OrderMenuItem = {
   categoryId: string;
   name: string;
   price: number;
-  tags: string[];
+  tags?: string[];
   isAvailable: boolean;
   pricingMode?: "base" | "variant";
   variants?: Array<{
@@ -113,6 +113,28 @@ function escapeHtml(value: string) {
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
+}
+
+/**
+ * Any auto-print script already inside a rendered receipt.
+ * Stripping it first guarantees ONE print job — a cloned template used to carry
+ * its own `window.print()` and the caller appended a second one → two copies.
+ */
+const AUTO_PRINT_SCRIPT_RE = /<script\b[^>]*>(?:(?!<\/script>)[\s\S])*?window\.print\(\)(?:(?!<\/script>)[\s\S])*?<\/script>/gi;
+
+function stripAutoPrint(html: string) {
+  return html.replace(AUTO_PRINT_SCRIPT_RE, "");
+}
+
+/** Prints exactly once, then closes the window (guard flag beats duplicate listeners). */
+function withSingleAutoPrint(html: string) {
+  const guard =
+    `<script>(function(){if(window.__posAutoPrinted){return;}window.__posAutoPrinted=true;` +
+    `function go(){try{window.focus();window.print();}catch(e){}` +
+    `setTimeout(function(){try{window.close();}catch(e){}},400);}` +
+    `if(document.readyState==="complete"){go();}else{window.addEventListener("load",go);}` +
+    `})();</script>`;
+  return stripAutoPrint(html).replace("</body>", `${guard}</body>`);
 }
 
 function buildBillHtml(params: {
@@ -352,7 +374,8 @@ async function fetchRestaurantReceiptTemplate(restaurantId?: string) {
   try {
     const res = await fetch(`/api/bill/clone/by-restaurant?restaurantId=${encodeURIComponent(restaurantId)}`, {
       method: "GET",
-      headers: { "Content-Type": "application/json" }
+      headers: { "Content-Type": "application/json" },
+      cache: "no-store"
     });
     const payload = (await res.json()) as { success: boolean; data?: any };
     if (!res.ok || !payload?.success) return null;
@@ -366,10 +389,11 @@ function renderClonedReceiptHtml(params: {
   layout: any;
   order: RecentOrder;
   restaurantName: string;
+  templateName?: string;
   centerAlignAll?: boolean;
 }) {
   try {
-    const { layout, order, restaurantName, centerAlignAll = true } = params;
+    const { layout, order, restaurantName, templateName, centerAlignAll = true } = params;
     const items = order.items ?? [];
     const pricing =
       order.pricing ?? { subtotal: 0, tax: 0, serviceCharge: 0, discount: 0, grandTotal: 0 };
@@ -445,12 +469,37 @@ function renderClonedReceiptHtml(params: {
     const timeStr = now.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
     const billNo = order.orderNumber ?? "";
 
+    const trimmedName = restaurantName.trim();
+    const savedName = (templateName ?? "").trim();
+    // The template was cloned from an old sample bill — its name must not override the live one.
+    const savedNamePattern =
+      savedName && savedName.toLowerCase() !== trimmedName.toLowerCase()
+        ? new RegExp(savedName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi")
+        : null;
+
+    // OCR'ed templates carry stale order state ("PAID", "CASH", "CHANGE"…) in the header.
+    // That is transaction data, not branding — never print it from the template.
+    const staleStatusLine = /^(paid|unpaid|partial|refunded|cash|card|upi|wallet|change|balance|due|payment)\s*:?\s*$/i;
+
+    const mappedHeaderLines =
+      headerSection?.lines
+        ?.map((line: string) => {
+          if (dateLineRegex.test(line)) return `Date: ${dateStr}`;
+          if (billNoRegex.test(line)) return billNo ? `Bill No. : ${billNo}` : "";
+          return savedNamePattern ? line.replace(savedNamePattern, trimmedName) : line;
+        })
+        .filter((l: string) => l !== "" && !staleStatusLine.test(l.trim())) ?? [];
+
+    // The restaurant name must always print. If the saved layout never mentions it
+    // (or has no header lines), prepend it so branding edits show up on the receipt.
+    const headerMentionsName =
+      trimmedName.length > 0 &&
+      mappedHeaderLines.some((line: string) => line.toLowerCase().includes(trimmedName.toLowerCase()));
+
     const processedHeaderLines =
-      headerSection?.lines?.map((line: string) => {
-        if (dateLineRegex.test(line)) return `Date: ${dateStr}`;
-        if (billNoRegex.test(line)) return billNo ? `Bill No. : ${billNo}` : "";
-        return line;
-      }).filter((l: string) => l !== "") ?? [restaurantName];
+      !trimmedName || headerMentionsName
+        ? mappedHeaderLines
+        : [`[big]${trimmedName}[/big]`, ...mappedHeaderLines];
 
     const headerHtml = sectionAlign(
       "header",
@@ -501,7 +550,6 @@ function renderClonedReceiptHtml(params: {
       ${totalsHtml}
       ${footerHtml}
     </div>
-    <script>window.addEventListener('load',function(){try{window.focus();window.print();}catch(_){} setTimeout(()=>window.close(), 300);});</script>
   </body>
 </html>`;
   } catch {
@@ -523,13 +571,19 @@ function formatStyledInline(escaped: string) {
     .replace(/\[big\]([^[]+)\[\/big\]/gi, '<span class="big">$1</span>');
 }
 
-async function printInvoice(order: RecentOrder, restaurantName: string, gstin?: string, restaurantId?: string) {
+export async function printInvoice(order: RecentOrder, restaurantName: string, gstin?: string, restaurantId?: string) {
   // Try restaurant-specific cloned receipt first
   let html: string | null = null;
   try {
     const template = await fetchRestaurantReceiptTemplate(restaurantId);
     if (template?.layout) {
-      html = renderClonedReceiptHtml({ layout: template.layout, order, restaurantName, centerAlignAll: true });
+      html = renderClonedReceiptHtml({
+        layout: template.layout,
+        order,
+        restaurantName,
+        templateName: template?.structured?.restaurant_name,
+        centerAlignAll: true
+      });
       if (!html) throw new Error("template-render-failed");
     } else {
       html = buildInvoiceHtml({ restaurantName, gstin, order });
@@ -538,13 +592,7 @@ async function printInvoice(order: RecentOrder, restaurantName: string, gstin?: 
     html = buildInvoiceHtml({ restaurantName, gstin, order });
   }
 
-  const autoPrintScript =
-    "<script>window.addEventListener('load',function(){try{window.focus();window.print();}catch(_){} setTimeout(()=>window.close(), 300);});</script>";
-  const htmlWithoutExistingAutoPrint = html.replace(
-    /<script>\s*window\.addEventListener\(['"]load['"],function\(\)\{try\{window\.focus\(\);window\.print\(\);\}catch\(_\)\{\}\s*setTimeout\(\(\)=>window\.close\(\),\s*300\);\}\);\s*<\/script>/gi,
-    ""
-  );
-  const autoPrintHtml = htmlWithoutExistingAutoPrint.replace("</body>", `${autoPrintScript}</body>`);
+  const autoPrintHtml = withSingleAutoPrint(html);
 
   const w = window.open("", "_blank", "noopener,width=760,height=900");
   if (w) {
@@ -576,8 +624,8 @@ async function printInvoice(order: RecentOrder, restaurantName: string, gstin?: 
     return;
   }
   cw.focus();
-  cw.print();
-  setTimeout(() => iframe.remove(), 500);
+  // No manual print here: autoPrintHtml carries exactly one guarded print script.
+  setTimeout(() => iframe.remove(), 2000);
 }
 
 export function OrderScreenLive({
@@ -626,6 +674,9 @@ export function OrderScreenLive({
   const [editingOrderType, setEditingOrderType] = useState<"dine_in" | "takeaway">("dine_in");
   const [editingStatus, setEditingStatus] = useState("draft");
   const [editingPaymentStatus, setEditingPaymentStatus] = useState("unpaid");
+  const [editingPaymentMethod, setEditingPaymentMethod] = useState("cash");
+  const [editingWaiterId, setEditingWaiterId] = useState("");
+  const [editingWaiterName, setEditingWaiterName] = useState("");
   const [editingCustomerName, setEditingCustomerName] = useState("");
   const [editingCustomerPhone, setEditingCustomerPhone] = useState("");
   const [editingItems, setEditingItems] = useState<
@@ -659,13 +710,20 @@ export function OrderScreenLive({
       variantId: entry.variantId,
       name: entry.name,
       price: entry.price,
-      notes: entry.notes ?? ""
+      notes: entry.notes ?? "",
+      tags: entry.tags ?? []
     };
     for (let i = 0; i < Math.max(1, qty); i += 1) {
       addItem(base);
     }
   }
   const [cartPulse, setCartPulse] = useState(0);
+  const [staffMeal, setStaffMeal] = useState(false);
+  const [kotLoading, setKotLoading] = useState(false);
+  const [waiters, setWaiters] = useState<Array<{ id: string; name: string }>>([]);
+  const [waiterId, setWaiterId] = useState("");
+  const [customerName, setCustomerName] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
   const prevCartSigRef = useRef<string>("");
   const [selectedCartKey, setSelectedCartKey] = useState<string | null>(null);
 
@@ -694,6 +752,37 @@ export function OrderScreenLive({
       gstRatePercent: Number(settings.gstRatePercent ?? 0)
     });
   }, [restaurant?.settings, setTaxConfig]);
+
+  /**
+   * Waiters: the phone is shared between waiters during a shift, so the last
+   * waiter selected on this device stays selected until someone changes it.
+   */
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/waiters", { cache: "no-store" });
+        if (!res.ok) return;
+        const json = await res.json().catch(() => ({}));
+        const list = (json?.data ?? []) as Array<{ id: string; name: string }>;
+        if (cancelled) return;
+        setWaiters(list);
+        const stored = typeof window !== "undefined" ? window.localStorage.getItem("pos.waiterId") : null;
+        const remembered = stored && list.some((waiter) => waiter.id === stored) ? stored : "";
+        setWaiterId((current) => current || remembered);
+      } catch {
+        // non-blocking: POS still works without waiters
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !waiterId) return;
+    window.localStorage.setItem("pos.waiterId", waiterId);
+  }, [waiterId]);
   // ── Live updates: poll orders so KDS status changes reflect here ──
   useEffect(() => {
     let cancelled = false;
@@ -798,7 +887,14 @@ export function OrderScreenLive({
           if (first.variants?.length) openVariantChooser(first);
           else {
             setLastAddedKey(first.id);
-            addItem({ key: first.id, menuItemId: first.id, name: first.name, price: first.price, notes: "" });
+            addItem({
+        key: first.id,
+        menuItemId: first.id,
+        name: first.name,
+        price: first.price,
+        notes: "",
+        tags: first.tags ?? []
+      });
             toast.success("Added to cart", { message: first.name, durationMs: 2200 });
           }
         }
@@ -859,7 +955,14 @@ export function OrderScreenLive({
     const variants = (item.variants ?? []).filter((entry) => entry);
     if (variants.length === 0) {
       setLastAddedKey(item.id);
-      addItem({ key: item.id, menuItemId: item.id, name: item.name, price: item.price, notes: "" });
+      addItem({
+        key: item.id,
+        menuItemId: item.id,
+        name: item.name,
+        price: item.price,
+        notes: "",
+        tags: item.tags ?? []
+      });
       toast.success("Added to cart", { message: item.name, durationMs: 2200 });
       return;
     }
@@ -894,7 +997,8 @@ export function OrderScreenLive({
       variantId: variant?.id,
       name: displayName,
       price: effectivePrice,
-      notes
+      notes,
+      tags: variantTargetItem.tags ?? []
     });
     setLastAddedKey(key);
     toast.success("Added to cart", { message: displayName, durationMs: 2200 });
@@ -945,6 +1049,7 @@ export function OrderScreenLive({
           layout: template.layout,
           order: pseudoOrder,
           restaurantName: restaurant?.name ?? "Rasoio",
+          templateName: template?.structured?.restaurant_name,
           centerAlignAll: true
         });
         if (!html) {
@@ -985,19 +1090,8 @@ export function OrderScreenLive({
     const w = window.open("", "_blank", "noopener,width=420,height=720");
     if (w) {
       w.document.open();
-      w.document.write(html);
+      w.document.write(withSingleAutoPrint(html));
       w.document.close();
-
-      // Some browsers need an explicit print call after the document finishes loading.
-      w.onload = () => {
-        try {
-          w.focus();
-          w.print();
-          w.close();
-        } catch {
-          // ignore
-        }
-      };
       return;
     }
 
@@ -1017,7 +1111,7 @@ export function OrderScreenLive({
       return;
     }
     doc.open();
-    doc.write(html);
+    doc.write(withSingleAutoPrint(html));
     doc.close();
 
     const cw = iframe.contentWindow;
@@ -1026,10 +1120,71 @@ export function OrderScreenLive({
       return;
     }
     cw.focus();
-    cw.print();
-    setTimeout(() => iframe.remove(), 500);
+    // No manual cw.print() here: the single guarded script inside the document prints once.
+    setTimeout(() => iframe.remove(), 2000);
     } finally {
       setPrintBillLoading(false);
+    }
+  }
+
+  /** Open (unpaid) order on the selected table — new items join this bill. */
+  const runningOrder =
+    orderType === "dine_in" && tableNo
+      ? liveOrders.find((order) => {
+          const row = order as unknown as {
+            tableNo?: string;
+            status?: string;
+            paymentStatus?: string;
+          };
+          return (
+            row.tableNo === tableNo &&
+            row.status !== "completed" &&
+            row.status !== "cancelled" &&
+            row.paymentStatus !== "paid"
+          );
+        })
+      : undefined;
+
+  // An open tab can only grow — adding a batch must never collect payment for it.
+  useEffect(() => {
+    if (runningOrder) setCheckoutPaymentStatus("unpaid");
+  }, [runningOrder?.id]);
+
+  /** Prints the KOT for lines the kitchen has not received yet. */
+  async function sendKot(orderId: string) {
+    setKotLoading(true);
+    try {
+      const res = await fetch(`/api/orders/${orderId}/kot`, { method: "POST" });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(payload?.error || "Could not send KOT", { durationMs: 2600 });
+        return;
+      }
+
+      const html = String(payload?.data?.html ?? "");
+      if (html) {
+        const iframe = document.createElement("iframe");
+        iframe.style.position = "fixed";
+        iframe.style.right = "0";
+        iframe.style.bottom = "0";
+        iframe.style.width = "0";
+        iframe.style.height = "0";
+        iframe.style.border = "0";
+        document.body.appendChild(iframe);
+        const doc = iframe.contentWindow?.document;
+        if (doc) {
+          doc.open();
+          doc.write(html);
+          doc.close();
+          iframe.contentWindow?.focus();
+          iframe.contentWindow?.print();
+          setTimeout(() => iframe.remove(), 500);
+        }
+      }
+
+      toast.success(`KOT ${payload?.data?.kotNumber ?? ""} sent`, { durationMs: 2200 });
+    } finally {
+      setKotLoading(false);
     }
   }
 
@@ -1039,6 +1194,52 @@ export function OrderScreenLive({
     }
     if (orderType === "dine_in" && !selectedTableId) {
       toast.error("Select a table first", { durationMs: 2400 });
+      return;
+    }
+
+    // Running order: new dishes join the same bill (no new order, no payment yet).
+    if (runningOrder) {
+      setCheckoutProcessing(true);
+      try {
+        const res = await fetch(`/api/orders/${runningOrder.id}/items`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            tableNo,
+            waiterId: waiterId || undefined,
+            items: items.map((item) => ({
+              menuItemId: item.menuItemId,
+              quantity: item.quantity,
+              notes: item.notes,
+              isComplimentary: staffMeal
+            }))
+          })
+        });
+        const payload = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(payload?.error || "Could not add to the order");
+
+        await sendKot(runningOrder.id);
+
+        toast.success(
+          staffMeal
+            ? `Staff meal added to ${runningOrder.orderNumber}`
+            : `Added to ${runningOrder.orderNumber}`,
+          { durationMs: 2600 }
+        );
+
+        reset();
+        setStaffMeal(false);
+
+        const refreshed = await fetch("/api/orders", { cache: "no-store" });
+        const json = await refreshed.json().catch(() => ({}));
+        if (json?.data?.orders) setLiveOrders(json.data.orders as RecentOrder[]);
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "Could not add to the order", {
+          durationMs: 3000
+        });
+      } finally {
+        setCheckoutProcessing(false);
+      }
       return;
     }
 
@@ -1052,7 +1253,11 @@ export function OrderScreenLive({
           type: orderType,
           status: "draft",
           tableNo: orderType === "dine_in" ? tableNo : "",
-          customer: { name: "Walk-in", phone: "" },
+          waiterId: waiterId || undefined,
+          customer: {
+            name: customerName.trim() || "Walk-in",
+            phone: customerPhone.trim()
+          },
           items: items.map((item) => ({
             menuItemId: item.menuItemId,
             nameSnapshot: item.name,
@@ -1084,6 +1289,10 @@ export function OrderScreenLive({
       if (!submitRes.ok) {
         throw new Error("Order created but submit failed");
       }
+
+      // The kitchen must get its ticket whether the bill is paid now or kept open —
+      // a paid order completes immediately, so this is the only chance to fire it.
+      await sendKot(orderPayload.data.id);
 
       if (orderType === "dine_in" && selectedTableId) {
         try {
@@ -1160,8 +1369,11 @@ export function OrderScreenLive({
       });
 
       reset();
-      setSelectedTableId(null);
-      if (orderType === "dine_in") setTableNo("");
+      // Paid → free the table. Open tab → keep it selected so the bill stays attached.
+      if (checkoutPaymentStatus === "paid") {
+        setSelectedTableId(null);
+        if (orderType === "dine_in") setTableNo("");
+      }
       // Refresh list without full route reload
       try {
         const res = await fetch("/api/orders", { cache: "no-store" });
@@ -1170,17 +1382,20 @@ export function OrderScreenLive({
           const refreshedOrders = json.data.orders as RecentOrder[];
           setLiveOrders(refreshedOrders);
           if (checkoutPaymentStatus === "paid") {
-            const createdOrder = refreshedOrders.find((order) => order.id === orderPayload.data.id);
-            await printInvoice(
-              createdOrder ?? orderForPrint ?? refreshedOrders[0],
-              restaurant?.name ?? "Restaurant",
-              restaurant?.settings?.gstin,
-              (restaurant as any)?.id || (restaurant as any)?._id
-            );
+            const createdOrder = refreshedOrders.find((order) => order.id === orderPayload.data.id) ?? orderForPrint;
+            // Invoice only exists for a completed order.
+            if (createdOrder && createdOrder.status === "completed") {
+              await printInvoice(
+                createdOrder,
+                restaurant?.name ?? "Restaurant",
+                restaurant?.settings?.gstin,
+                (restaurant as any)?.id || (restaurant as any)?._id
+              );
+            }
           }
         } else {
           startTransition(() => router.refresh());
-          if (checkoutPaymentStatus === "paid" && orderForPrint) {
+          if (checkoutPaymentStatus === "paid" && orderForPrint?.status === "completed") {
             await printInvoice(
               orderForPrint,
               restaurant?.name ?? "Restaurant",
@@ -1191,7 +1406,7 @@ export function OrderScreenLive({
         }
       } catch {
         startTransition(() => router.refresh());
-        if (checkoutPaymentStatus === "paid" && orderForPrint) {
+        if (checkoutPaymentStatus === "paid" && orderForPrint?.status === "completed") {
           await printInvoice(
             orderForPrint,
             restaurant?.name ?? "Restaurant",
@@ -1208,6 +1423,22 @@ export function OrderScreenLive({
   }
 
   async function saveOrder(orderId: string) {
+    // Cancelling keeps a record of who it was: customer name, 10-digit phone, and the waiter.
+    if (editingStatus === "cancelled") {
+      if (!editingCustomerName.trim()) {
+        toast.error("Customer name is required to cancel", { durationMs: 3000 });
+        return;
+      }
+      if (!/^\d{10}$/.test(editingCustomerPhone.trim())) {
+        toast.error("Customer phone must be exactly 10 digits", { durationMs: 3000 });
+        return;
+      }
+      if (!editingWaiterId.trim() && !editingWaiterName.trim()) {
+        toast.error("Select the waiter who took this order", { durationMs: 3000 });
+        return;
+      }
+    }
+
     const subtotal = editingItems.reduce((sum, item) => sum + item.priceSnapshot * item.quantity, 0);
     const tax = editingPricingBase.tax;
     const serviceCharge = editingPricingBase.serviceCharge;
@@ -1227,6 +1458,7 @@ export function OrderScreenLive({
             name: editingCustomerName,
             phone: editingCustomerPhone
           },
+          ...(editingWaiterId ? { waiterId: editingWaiterId } : {}),
           items: editingItems.map((item) => ({
             menuItemId: item.menuItemId,
             nameSnapshot: item.nameSnapshot,
@@ -1245,6 +1477,43 @@ export function OrderScreenLive({
         })
       });
       if (!res.ok) throw new Error("Update failed");
+
+      // Payment method lives on the Payment record (that's what reports aggregate),
+      // so a "Paid" edit must create it or correct the existing one.
+      if (editingPaymentStatus === "paid" && grandTotal > 0) {
+        try {
+          const payRes = await fetch(`/api/payments?orderId=${orderId}`, { cache: "no-store" });
+          const payJson = await payRes.json().catch(() => ({}));
+          const existing = (payJson?.data?.payments ?? [])[0] as
+            | { id: string; method?: string; amount?: number }
+            | undefined;
+
+          if (existing) {
+            if (existing.method !== editingPaymentMethod) {
+              await fetch(`/api/payments/${existing.id}`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ method: editingPaymentMethod })
+              });
+            }
+          } else {
+            await fetch("/api/payments", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                orderId,
+                amount: grandTotal,
+                method: editingPaymentMethod,
+                status: "completed",
+                reference: `POS-${Date.now()}`
+              })
+            });
+          }
+        } catch {
+          // the order itself is already updated; never fail the save over this
+        }
+      }
+
       toast.success("Order updated", { durationMs: 2200 });
     } catch (err: any) {
       toast.error("Couldn’t update order", { message: err?.message || "Try again", durationMs: 3400 });
@@ -1255,6 +1524,9 @@ export function OrderScreenLive({
     setEditingOrderType("dine_in");
     setEditingStatus("draft");
     setEditingPaymentStatus("unpaid");
+    setEditingPaymentMethod("cash");
+    setEditingWaiterId("");
+    setEditingWaiterName("");
     setEditingCustomerName("");
     setEditingCustomerPhone("");
     setEditingItems([]);
@@ -1278,8 +1550,14 @@ export function OrderScreenLive({
     startTransition(() => router.refresh());
   }
 
+  // The left rail is a live feed: last 30 minutes only. Older bills live in /invoices.
+  const recentOrders = useMemo(() => {
+    const cutoff = Date.now() - 30 * 60 * 1000;
+    return liveOrders.filter((o) => !o.createdAt || new Date(o.createdAt).getTime() >= cutoff);
+  }, [liveOrders, nowTs]);
+
   const filteredOrders = useMemo(() => {
-    return liveOrders.filter((o) => {
+    return recentOrders.filter((o) => {
       if (orderStatusFilter !== "all" && o.status !== orderStatusFilter) return false;
       if (orderSearch) {
         const q = orderSearch.toLowerCase();
@@ -1290,7 +1568,7 @@ export function OrderScreenLive({
       }
       return true;
     });
-  }, [liveOrders, orderStatusFilter, orderSearch]);
+  }, [recentOrders, orderStatusFilter, orderSearch]);
 
   async function beginOrderEdit(order: RecentOrder) {
     setEditingOrderId(order.id);
@@ -1300,6 +1578,18 @@ export function OrderScreenLive({
     setEditingPaymentStatus(order.paymentStatus);
     setEditingCustomerName(order.customer?.name ?? "");
     setEditingCustomerPhone(order.customer?.phone ?? "");
+    const orderWaiter = order as unknown as { waiterId?: string; waiterName?: string };
+    setEditingWaiterId(orderWaiter.waiterId ?? "");
+    setEditingWaiterName(orderWaiter.waiterName ?? "");
+    try {
+      // Show the method already recorded for this order, if any.
+      const payRes = await fetch(`/api/payments?orderId=${order.id}`, { cache: "no-store" });
+      const payJson = await payRes.json().catch(() => ({}));
+      const existing = (payJson?.data?.payments ?? [])[0] as { method?: string } | undefined;
+      setEditingPaymentMethod(existing?.method ?? "cash");
+    } catch {
+      setEditingPaymentMethod("cash");
+    }
     try {
       const res = await fetch(`/api/orders/${order.id}`, { cache: "no-store" });
       if (!res.ok) return;
@@ -1312,6 +1602,9 @@ export function OrderScreenLive({
       setEditingPaymentStatus(fresh.paymentStatus);
       setEditingCustomerName(fresh.customer?.name ?? "");
       setEditingCustomerPhone(fresh.customer?.phone ?? "");
+      const freshWaiter = fresh as unknown as { waiterId?: string; waiterName?: string };
+      setEditingWaiterId(freshWaiter.waiterId ?? "");
+      setEditingWaiterName(freshWaiter.waiterName ?? "");
       setEditingItems(
         (fresh.items ?? []).map((item) => ({
           menuItemId: item.menuItemId ?? "unknown",
@@ -1342,6 +1635,9 @@ export function OrderScreenLive({
           <Card className="border border-border-subtle bg-bg-elevated">
             <CardHeader className="border-b border-border-subtle bg-white">
               <CardTitle>Orders</CardTitle>
+              <p className="mt-0.5 text-[11px] font-medium text-text-muted">
+                Last 30 minutes · older bills in Invoices
+              </p>
             </CardHeader>
             <CardContent className="p-4">
               {/* Search + filter */}
@@ -1368,7 +1664,7 @@ export function OrderScreenLive({
                           : "bg-bg-surface text-text-secondary hover:bg-border-subtle"
                       ].join(" ")}
                     >
-                      {s === "all" ? `All (${liveOrders.length})` : s}
+                      {s === "all" ? `All (${recentOrders.length})` : s}
                     </button>
                   ))}
                 </div>
@@ -1427,21 +1723,38 @@ export function OrderScreenLive({
                         >
                           Edit
                         </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void printInvoice(
-                              order,
-                              restaurant?.name ?? "Restaurant",
-                              restaurant?.settings?.gstin,
-                              (restaurant as any)?.id || (restaurant as any)?._id
-                            )
-                          }
-                          className="cursor-pointer flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-accent-primary hover:bg-blue-50 transition"
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                          Invoice
-                        </button>
+                        {order.status !== "cancelled" ? (
+                          <button
+                            type="button"
+                            disabled={kotLoading}
+                            onClick={() => void sendKot(order.id)}
+                            className="cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-semibold text-text-primary hover:bg-gray-100 transition disabled:opacity-50"
+                            title="Print a kitchen ticket for lines the kitchen hasn't received yet"
+                          >
+                            KOT
+                          </button>
+                        ) : null}
+                        {order.status === "completed" ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void printInvoice(
+                                order,
+                                restaurant?.name ?? "Restaurant",
+                                restaurant?.settings?.gstin,
+                                (restaurant as any)?.id || (restaurant as any)?._id
+                              )
+                            }
+                            className="cursor-pointer flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-accent-primary hover:bg-blue-50 transition"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            Invoice
+                          </button>
+                        ) : (
+                          <span className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-text-muted">
+                            Invoice after completion
+                          </span>
+                        )}
                       </div>
                     </div>
                   );
@@ -1567,7 +1880,14 @@ export function OrderScreenLive({
                     return;
                   }
                   setLastAddedKey(item.id);
-                  addItem({ key: item.id, menuItemId: item.id, name: item.name, price: item.price, notes: "" });
+                  addItem({
+                    key: item.id,
+                    menuItemId: item.id,
+                    name: item.name,
+                    price: item.price,
+                    notes: "",
+                    tags: item.tags ?? []
+                  });
                   toast.success("Added to cart", { message: item.name, durationMs: 2200 });
                 }}
                 className={[
@@ -1594,9 +1914,9 @@ export function OrderScreenLive({
                 </AnimatePresence>
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    {item.tags[0] ? (
+                    {item.tags?.[0] ? (
                       <p className="text-[11px] font-semibold uppercase tracking-wide text-text-muted">
-                        {item.tags[0]}
+                        {item.tags?.[0]}
                       </p>
                     ) : null}
                     <h3 className="mt-1 truncate text-base font-semibold text-text-primary">{item.name}</h3>
@@ -1688,9 +2008,37 @@ export function OrderScreenLive({
                     onClick={() => setTablePickerOpen(true)}
                     className="h-11 rounded-2xl border border-border-subtle bg-white px-4 text-left text-sm text-text-primary outline-none transition hover:border-border-strong"
                   >
-                    {tableNo ? `Table ${tableNo}` : "Select table"}
+                    {tableNo ? `Table ${tableNo}${runningOrder ? ` · ${runningOrder.orderNumber}` : ""}` : "Select table"}
                   </button>
                 ) : null}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <select
+                  className="h-11 rounded-2xl border border-border-subtle bg-white px-4 text-sm text-text-primary outline-none"
+                  value={waiterId}
+                  onChange={(event) => setWaiterId(event.target.value)}
+                >
+                  <option value="">Waiter</option>
+                  {waiters.map((waiter) => (
+                    <option key={waiter.id} value={waiter.id}>
+                      {waiter.name}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  className="h-11 rounded-2xl border border-border-subtle bg-white px-4 text-sm text-text-primary outline-none placeholder:text-text-muted"
+                  placeholder="Customer name"
+                  value={customerName}
+                  onChange={(event) => setCustomerName(event.target.value)}
+                />
+                <input
+                  className="col-span-2 h-11 rounded-2xl border border-border-subtle bg-white px-4 text-sm text-text-primary outline-none placeholder:text-text-muted"
+                  placeholder="Customer phone"
+                  inputMode="tel"
+                  value={customerPhone}
+                  onChange={(event) => setCustomerPhone(event.target.value)}
+                />
               </div>
 
               <div className={checkoutPaymentStatus === "paid" ? "grid grid-cols-2 gap-3" : "grid grid-cols-1 gap-3"}>
@@ -1701,8 +2049,8 @@ export function OrderScreenLive({
                     setCheckoutPaymentStatus(event.target.value as "paid" | "unpaid")
                   }
                 >
-                  <option value="paid">Paid</option>
-                  <option value="unpaid">Unpaid</option>
+                  <option value="paid">Paid now</option>
+                  <option value="unpaid">Keep tab open</option>
                 </select>
                 {checkoutPaymentStatus === "paid" ? (
                   <select
@@ -1860,6 +2208,29 @@ export function OrderScreenLive({
                 </div>
               </div>
 
+              {runningOrder ? (
+                <div className="space-y-2">
+                  <label className="flex items-center gap-2 text-sm text-text-secondary">
+                    <input
+                      type="checkbox"
+                      checked={staffMeal}
+                      onChange={(event) => setStaffMeal(event.target.checked)}
+                      className="size-4 rounded border-border-subtle"
+                    />
+                    Staff meal (non-chargeable)
+                  </label>
+                  <Button
+                    variant="secondary"
+                    className="h-11 w-full rounded-2xl"
+                    disabled={kotLoading || checkoutProcessing}
+                    aria-busy={kotLoading}
+                    onClick={() => void sendKot(runningOrder.id)}
+                  >
+                    {kotLoading ? "Sending…" : `Send KOT · ${runningOrder.orderNumber}`}
+                  </Button>
+                </div>
+              ) : null}
+
               <div className="grid grid-cols-2 gap-3">
                 <Button
                   variant="secondary"
@@ -1900,6 +2271,8 @@ export function OrderScreenLive({
                   </span>
                 ) : checkoutPaymentStatus === "paid" ? (
                   "Charge & print bill"
+                ) : runningOrder ? (
+                  `Add to ${runningOrder.orderNumber}`
                 ) : (
                   "Save unpaid order"
                 )}
@@ -1987,6 +2360,33 @@ export function OrderScreenLive({
               />
             </div>
           </div>
+          {editingWaiterName ? (
+            <div className="flex items-center justify-between rounded-xl border border-border-subtle bg-bg-surface px-3 py-2">
+              <p className="text-xs text-text-secondary">Taken by waiter</p>
+              <p className="text-sm font-semibold text-text-primary">{editingWaiterName}</p>
+            </div>
+          ) : (
+            <div>
+              <label className="mb-1 block text-sm font-semibold text-text-primary">Waiter</label>
+              <select
+                className="h-11 w-full rounded-2xl border border-border-subtle bg-white px-4 text-sm text-text-primary outline-none"
+                value={editingWaiterId}
+                onChange={(e) => setEditingWaiterId(e.target.value)}
+              >
+                <option value="">Not assigned</option>
+                {waiters.map((waiter) => (
+                  <option key={waiter.id} value={waiter.id}>
+                    {waiter.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {editingStatus === "cancelled" ? (
+            <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+              Cancelling requires customer name, a 10-digit phone, and the waiter. Details are pre-filled from the order.
+            </p>
+          ) : null}
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-sm font-semibold text-text-primary mb-1">Customer name</label>
@@ -2034,6 +2434,23 @@ export function OrderScreenLive({
                             <option value="paid">Paid</option>
                             <option value="refunded">Refunded</option>
                           </select>
+          </div>
+          <div>
+            <label className="block text-sm font-semibold text-text-primary mb-1">Payment method</label>
+            <select
+              className="h-11 w-full rounded-2xl border border-border-subtle bg-white px-4 text-sm text-text-primary outline-none disabled:opacity-60"
+              value={editingPaymentMethod}
+              disabled={editingPaymentStatus !== "paid"}
+              onChange={(e) => setEditingPaymentMethod(e.target.value)}
+            >
+              <option value="cash">Cash</option>
+              <option value="upi">UPI</option>
+              <option value="card">Card</option>
+              <option value="wallet">Wallet</option>
+            </select>
+            {editingPaymentStatus !== "paid" ? (
+              <p className="mt-1 text-xs text-text-muted">Set payment status to Paid to record the method.</p>
+            ) : null}
           </div>
           <div>
             <label className="mb-1 block text-sm font-semibold text-text-primary">Items</label>

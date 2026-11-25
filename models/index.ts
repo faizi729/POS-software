@@ -27,5 +27,6 @@ export * from "./HousekeepingTask";
 export * from "./Banquet";
 export * from "./HotelLedger";
 export * from "./HotelOps";
+export * from "./Waiter";
 
 export * from "./Table";

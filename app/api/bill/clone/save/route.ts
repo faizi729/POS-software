@@ -21,12 +21,13 @@ export async function POST(request: NextRequest) {
     const payload = saveSchema.parse(body);
     const restaurantId = session.restaurantId;
 
-    const doc = await ReceiptTemplate.create({
-      restaurantId,
-      name: payload.name,
-      structured: payload.structured,
-      layout: payload.layout
-    });
+    // One template per restaurant: updating the JSON must overwrite, never pile up
+    // copies (the POS reads the newest, so duplicates caused "my edit isn't showing").
+    const doc = await ReceiptTemplate.findOneAndUpdate(
+      { restaurantId },
+      { $set: { name: payload.name, structured: payload.structured ?? {}, layout: payload.layout ?? {} } },
+      { new: true, upsert: true, setDefaultsOnInsert: true }
+    );
 
     // Mark onboarding progress
     await Restaurant.findByIdAndUpdate(restaurantId, {
@@ -38,7 +39,7 @@ export async function POST(request: NextRequest) {
       }
     }).catch(() => {});
 
-    return ok({ id: String(doc._id) });
+    return ok({ id: String(doc?._id ?? "") });
   } catch (error) {
     return handleRouteError(error);
   }
