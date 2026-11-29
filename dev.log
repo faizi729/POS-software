@@ -74,3 +74,11 @@
  GET /rooms 200 in 862ms
  GET /api/tables 200 in 258ms
  GET /api/floors 200 in 331ms
+ GET /api/tables 200 in 265ms
+ GET /api/floors 200 in 359ms
+ GET /api/tables 200 in 270ms
+ GET /api/floors 200 in 347ms
+ GET /api/tables 200 in 277ms
+ GET /api/floors 200 in 359ms
+ GET /api/tables 200 in 241ms
+ GET /api/floors 200 in 313ms
