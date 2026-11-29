@@ -41,3 +41,36 @@
  GET /api/floors 200 in 496ms
  GET /api/tables 200 in 268ms
  GET /api/floors 200 in 509ms
+ GET /api/tables 200 in 245ms
+ GET /api/floors 200 in 351ms
+ GET /api/tables 200 in 285ms
+ GET /api/floors 200 in 349ms
+ GET /api/tables 200 in 299ms
+ GET /api/floors 200 in 411ms
+ GET /api/tables 200 in 354ms
+ GET /api/floors 200 in 468ms
+ GET /api/tables 200 in 252ms
+ GET /api/floors 200 in 356ms
+ ○ Compiling /api/orders ...
+ ✓ Compiled /api/orders in 2.1s (2266 modules)
+ GET /api/tables 200 in 2564ms
+ GET /api/tables 200 in 1584ms
+ GET /api/orders 200 in 2674ms
+ GET /api/floors 200 in 2694ms
+ GET /api/floors 200 in 1707ms
+ GET /api/tables 200 in 204ms
+ GET /api/floors 200 in 280ms
+ GET /api/orders 200 in 308ms
+ GET /api/tables 200 in 403ms
+ GET /api/floors 200 in 485ms
+ GET /api/tables 200 in 280ms
+ GET /api/floors 200 in 359ms
+ ○ Compiling /api/hotel/reservations/[id] ...
+ ✓ Compiled /api/hotel/reservations/[id] in 1225ms (2283 modules)
+ GET /api/tables 200 in 293ms
+ PATCH /api/hotel/reservations/6b0c172c4a02bdf8d65a92ea 200 in 3305ms
+ GET /api/floors 200 in 380ms
+ ✓ Compiled /rooms in 292ms (1087 modules)
+ GET /rooms 200 in 862ms
+ GET /api/tables 200 in 258ms
+ GET /api/floors 200 in 331ms
