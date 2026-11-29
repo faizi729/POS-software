@@ -23,7 +23,7 @@ import { canSeePii } from "@/lib/hotel/mask";
 import { quoteStay } from "@/lib/hotel/rates";
 import { requireModuleForTenant } from "@/lib/modules";
 import { reservationActionSchemaV2, reservationEditSchema } from "@/lib/validators/hotel";
-import { Customer, Folio, FolioCharge, HousekeepingTask, Reservation, Room } from "@/models";
+import { Customer, Folio, FolioCharge, Reservation, Room } from "@/models";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -357,9 +357,10 @@ async function applyAction(p: ActionParams) {
     );
 
     if (p.reservation.status === "checked_in") {
+      // Guest moved out of this room — free it straight away, same as check-out.
       await Room.updateOne(
         { _id: p.reservation.roomId, restaurantId },
-        { $set: { status: "dirty" } },
+        { $set: { status: "available" } },
         sessionOptions(tx)
       );
       await Room.updateOne(
@@ -443,25 +444,12 @@ async function applyAction(p: ActionParams) {
     await issueInvoice({ restaurantId, reservationId: rid, prefix: settings.invoicePrefix, session: tx });
     await settleFolio(restaurantId, rid, tx);
     await releaseRoomNights(restaurantId, rid, tx);
+    // Check-out frees the room immediately (no dirty/housekeeping gate).
     await Room.updateOne(
       { _id: p.reservation.roomId, restaurantId },
-      { $set: { status: "dirty" } },
+      { $set: { status: "available" } },
       sessionOptions(tx)
     );
-
-    const pending = await HousekeepingTask.findOne({
-      restaurantId,
-      roomId: p.reservation.roomId,
-      status: { $in: ["pending", "in_progress"] }
-    })
-      .session(p.tx as never)
-      .lean();
-    if (!pending) {
-      await HousekeepingTask.create(
-        [{ restaurantId, roomId: p.reservation.roomId, status: "pending", assignee: p.userName }],
-        sessionOptions(tx)
-      );
-    }
 
     return { balance, invoiceIssued: true };
   }

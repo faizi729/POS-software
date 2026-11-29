@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 
 import { HotelTabs } from "@/components/hotel/hotel-tabs";
-import { RoomsCalendar, type CalendarReservation, type CalendarRoom } from "@/components/hotel/rooms-calendar";
+import { RoomsTiles, type TileReservation, type TileRoom } from "@/components/hotel/rooms-tiles";
 import { requireSession } from "@/lib/auth/guards";
 import { connectToDatabase } from "@/lib/db/connect";
 import { addDays, expireStaleHolds, toUtcDate } from "@/lib/hotel/availability";
@@ -30,7 +30,8 @@ export default async function RoomsPage() {
     Room.find({ restaurantId: session.restaurantId }).sort({ floor: 1, number: 1 }).lean(),
     Reservation.find({
       restaurantId: session.restaurantId,
-      status: { $ne: "cancelled" },
+      // Finished stays never hold the room: only live/upcoming bookings matter here.
+      status: { $nin: ["cancelled", "checked_out", "no_show"] },
       checkIn: { $lt: addDays(today, 14) },
       checkOut: { $gt: today }
     })
@@ -41,7 +42,7 @@ export default async function RoomsPage() {
 
   const typeById = new Map(types.map((type) => [String(type._id), type]));
 
-  const rooms: CalendarRoom[] = roomsRaw.map((room) => {
+  const rooms: TileRoom[] = roomsRaw.map((room) => {
     const type = typeById.get(String(room.roomTypeId));
     return {
       id: String(room._id),
@@ -55,7 +56,7 @@ export default async function RoomsPage() {
 
   const roomById = new Map(rooms.map((room) => [room.id, room]));
 
-  const reservations: CalendarReservation[] = reservationsRaw.map((reservation) => {
+  const reservations: TileReservation[] = reservationsRaw.map((reservation) => {
     const guest = reservation.guestId as unknown as { name?: string; phone?: string } | null;
     return {
       id: String(reservation._id),
@@ -73,12 +74,7 @@ export default async function RoomsPage() {
   return (
     <main className="section-shell">
       <HotelTabs modules={(restaurant?.enabledModules ?? []) as string[]} />
-      <RoomsCalendar
-        rooms={rooms}
-        reservations={reservations}
-        currency={restaurant?.currency ?? "INR"}
-        today={iso(today)}
-      />
+      <RoomsTiles rooms={rooms} reservations={reservations} today={iso(today)} />
     </main>
   );
 }

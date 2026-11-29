@@ -26,16 +26,29 @@ export async function GET(request: NextRequest) {
         .lean();
       const occupied = new Set(active.map((row) => String(row.roomId)));
 
+      // Self-heal: a leftover "occupied" flag with no checked-in guest blocks the room
+      // from being sold. Clear it so availability and the front desk agree.
+      const drifted = rooms
+        .filter((room) => room.status === "occupied" && !occupied.has(String(room._id)))
+        .map((room) => room._id);
+      if (drifted.length) {
+        await Room.updateMany(
+          { _id: { $in: drifted }, restaurantId: session.restaurantId },
+          { $set: { status: "available" } }
+        ).catch(() => undefined);
+      }
+
       return ok(
         rooms.map((room) => {
           const type = room.roomTypeId as unknown as
             | { _id?: unknown; name?: string; baseRate?: number; gstPercent?: number }
             | null;
+          const inHouse = occupied.has(String(room._id));
           return {
             id: String(room._id),
             number: room.number,
             floor: room.floor ?? 1,
-            status: room.status,
+            status: room.status === "occupied" && !inHouse ? "available" : room.status,
             roomTypeId: type?._id ? String(type._id) : "",
             roomTypeName: type?.name ?? "",
             baseRate: type?.baseRate ?? 0,

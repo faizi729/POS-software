@@ -4,7 +4,7 @@ import { ok, handleRouteError } from "@/lib/api/response";
 import { withAuth } from "@/lib/auth/with-auth";
 import { connectToDatabase } from "@/lib/db/connect";
 import { paymentSchema } from "@/lib/validators/order";
-import { Order, Payment } from "@/models";
+import { Order, Payment, Table } from "@/models";
 import { createPayment } from "@/server/repositories/mongo-repository";
 import { trackOrderPayment } from "@/server/services/crm-service";
 
@@ -37,7 +37,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
       try {
         const [order, settled] = await Promise.all([
           Order.findOne({ _id: id, restaurantId: session.restaurantId })
-            .select("pricing.grandTotal")
+            .select("pricing.grandTotal tableNo")
             .lean(),
           Payment.find({ restaurantId: session.restaurantId, orderId: id, status: "completed" })
             .select("amount")
@@ -57,6 +57,17 @@ export async function POST(request: NextRequest, context: RouteContext) {
             }
           }
         );
+
+        // Settled → the table goes free immediately.
+        if (fullyPaid) {
+          const tableNo = String((order as { tableNo?: string } | null)?.tableNo ?? "").trim();
+          if (tableNo) {
+            await Table.findOneAndUpdate(
+              { restaurantId: session.restaurantId, number: tableNo },
+              { $set: { status: "available", currentOrderId: null } }
+            ).catch(() => undefined);
+          }
+        }
       } catch {
         // the payment itself is already recorded; never fail it over order bookkeeping
       }

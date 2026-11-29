@@ -2,7 +2,7 @@ import type { ClientSession } from "mongoose";
 
 import { eachNight } from "@/lib/hotel/dates";
 import { roundPaise, sumPaise } from "@/lib/hotel/money";
-import { nightTax, normalizeSlabs, type GstSlab } from "@/lib/hotel/tax";
+import { inclusiveNightTax, normalizeSlabs, type GstSlab } from "@/lib/hotel/tax";
 import { RatePlan, RoomType } from "@/models";
 
 export type NightRate = { date: string; ratePaise: number; planId?: string; planName?: string };
@@ -137,8 +137,9 @@ export async function quoteStay(input: QuoteInput): Promise<StayQuote> {
   }
 
   const slabs = normalizeSlabs(input.slabs);
-  const taxPaise = sumPaise(nightRates.map((night) => nightTax(night.ratePaise, slabs).taxPaise));
-  const taxPercent = nightRates.length ? nightTax(nightRates[0].ratePaise, slabs).percent : 0;
+  // GST is inclusive of the quoted tariff: carve it out instead of adding it on top.
+  const taxPaise = sumPaise(nightRates.map((night) => inclusiveNightTax(night.ratePaise, slabs).taxPaise));
+  const taxPercent = nightRates.length ? inclusiveNightTax(nightRates[0].ratePaise, slabs).percent : 0;
 
   return {
     nights: nightRates,
@@ -148,7 +149,8 @@ export async function quoteStay(input: QuoteInput): Promise<StayQuote> {
     childPaise: roundPaise(childCharge),
     mealPlanPaise: roundPaise(meal),
     discountPaise: discount,
-    totalPaise: total,
+    // Taxable value: gross tariff minus the GST contained in it.
+    totalPaise: Math.max(0, roundPaise(total - taxPaise)),
     taxPaise,
     taxPercent,
     planId,

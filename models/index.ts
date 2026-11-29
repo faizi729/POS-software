@@ -30,3 +30,4 @@ export * from "./HotelOps";
 export * from "./Waiter";
 
 export * from "./Table";
+export * from "./Floor";

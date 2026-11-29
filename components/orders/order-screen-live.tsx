@@ -11,7 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { TablePickerModal, type PosTable } from "@/components/pos/TablePickerModal";
-import { TableStatusBar } from "@/components/pos/TableStatusBar";
+import { TableBoard, type PosTableRow } from "@/components/pos/table-board";
 import { formatCurrency } from "@/lib/utils/format";
 import { useOrderStore } from "@/store/order-store";
 import { AnimatedNumber } from "@/components/utils/animated-number";
@@ -632,7 +632,8 @@ export function OrderScreenLive({
   menuCatalog,
   categories,
   orders,
-  restaurant
+  restaurant,
+  initialTableNo
 }: {
   menuCatalog: OrderMenuItem[];
   categories: OrderCategory[];
@@ -647,6 +648,8 @@ export function OrderScreenLive({
       gstin?: string;
     };
   } | null;
+  /** Set by the /orders/table/[number] route — opens straight into that table's bill. */
+  initialTableNo?: string;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -658,7 +661,69 @@ export function OrderScreenLive({
   const searchRef = useRef<HTMLInputElement | null>(null);
   const [itemsPageSize, setItemsPageSize] = useState<10 | 20 | 50>(10);
   const [itemsPage, setItemsPage] = useState(1);
-  const [tableNo, setTableNo] = useState("");
+  const [tableNo, setTableNo] = useState(initialTableNo ?? "");
+  const [ordersRailOpen, setOrdersRailOpen] = useState(true);
+
+  // Remember whether the biller keeps the "Orders" rail visible.
+  useEffect(() => {
+    try {
+      setOrdersRailOpen(window.localStorage.getItem("pos.ordersRail") !== "0");
+    } catch {
+      // storage blocked: default open
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("pos.ordersRail", ordersRailOpen ? "1" : "0");
+    } catch {
+      // storage blocked
+    }
+  }, [ordersRailOpen]);
+
+  // Route-based flow (/orders/table/[number]): resolve the table id so occupancy updates work.
+  useEffect(() => {
+    if (!initialTableNo) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/tables", { cache: "no-store" });
+        if (!res.ok) return;
+        const payload = (await res.json().catch(() => ({}))) as {
+          data?: Array<{
+            id: string;
+            number: string;
+            currentOrderId?: { id: string; orderNumber: string } | null;
+          }>;
+        };
+        const wanted = initialTableNo.trim().toLowerCase();
+        const match = (payload.data ?? []).find(
+          (row) => String(row.number ?? "").trim().toLowerCase() === wanted
+        );
+        if (cancelled || !match) return;
+        setSelectedTableId(match.id);
+
+        // The table is occupied → make sure its open bill is loaded even when it is
+        // older than the orders list we rendered with (or stored with a different table label).
+        const linked = match.currentOrderId;
+        if (linked?.id && !cancelled) {
+          const detailRes = await fetch(`/api/orders/${linked.id}`, { cache: "no-store" });
+          const detailJson = (await detailRes.json().catch(() => ({}))) as { data?: RecentOrder };
+          const detail = detailJson.data;
+          if (detail && !cancelled) {
+            setLiveOrders((current) =>
+              current.some((row) => row.id === detail.id) ? current : [detail, ...current]
+            );
+          }
+        }
+      } catch {
+        // non-blocking — the server still occupies the table when the order is created
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [initialTableNo]);
   const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
   const [tablePickerOpen, setTablePickerOpen] = useState(false);
   const [orderType, setOrderType] = useState<"dine_in" | "takeaway">("dine_in");
@@ -835,6 +900,30 @@ export function OrderScreenLive({
       return item.isAvailable && matchesCategory && matchesQuery;
     });
   }, [activeCategory, categories, menuCatalog, query]);
+
+  const categoryNameById = useMemo(() => new Map(categories.map((c) => [c.id, c.name])), [categories]);
+
+  /** Tabs + per-category counts, computed once instead of inside the render loop. */
+  const categoryTabs = useMemo(() => {
+    const names = Array.from(
+      new Set(
+        categories
+          .map((category) => category.name)
+          .filter((name) => typeof name === "string" && name.trim() !== "")
+      )
+    );
+    return ["All", ...names];
+  }, [categories]);
+
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of menuCatalog) {
+      const name = categoryNameById.get(item.categoryId) ?? "";
+      if (!name) continue;
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    return counts;
+  }, [menuCatalog, categoryNameById]);
 
   const isAllCategory = activeCategory === "All";
 
@@ -1137,7 +1226,7 @@ export function OrderScreenLive({
             paymentStatus?: string;
           };
           return (
-            row.tableNo === tableNo &&
+            String(row.tableNo ?? "").trim().toLowerCase() === String(tableNo).trim().toLowerCase() &&
             row.status !== "completed" &&
             row.status !== "cancelled" &&
             row.paymentStatus !== "paid"
@@ -1373,6 +1462,8 @@ export function OrderScreenLive({
       if (checkoutPaymentStatus === "paid") {
         setSelectedTableId(null);
         if (orderType === "dine_in") setTableNo("");
+        // Settled on a table route: go back to the floor instead of showing it there.
+        if (initialTableNo) router.push("/orders");
       }
       // Refresh list without full route reload
       try {
@@ -1550,14 +1641,8 @@ export function OrderScreenLive({
     startTransition(() => router.refresh());
   }
 
-  // The left rail is a live feed: last 30 minutes only. Older bills live in /invoices.
-  const recentOrders = useMemo(() => {
-    const cutoff = Date.now() - 30 * 60 * 1000;
-    return liveOrders.filter((o) => !o.createdAt || new Date(o.createdAt).getTime() >= cutoff);
-  }, [liveOrders, nowTs]);
-
   const filteredOrders = useMemo(() => {
-    return recentOrders.filter((o) => {
+    return liveOrders.filter((o) => {
       if (orderStatusFilter !== "all" && o.status !== orderStatusFilter) return false;
       if (orderSearch) {
         const q = orderSearch.toLowerCase();
@@ -1568,7 +1653,7 @@ export function OrderScreenLive({
       }
       return true;
     });
-  }, [recentOrders, orderStatusFilter, orderSearch]);
+  }, [liveOrders, orderStatusFilter, orderSearch]);
 
   async function beginOrderEdit(order: RecentOrder) {
     setEditingOrderId(order.id);
@@ -1625,18 +1710,46 @@ export function OrderScreenLive({
     }
   }
 
+  // Petpooja-style flow: floor first, menu + bill panel only once a table is chosen.
+  const showTableBoard = !selectedTableId && !tableNo && orderType === "dine_in" && items.length === 0;
+
   return (
     <>
     <div className="space-y-6">
-      <TableStatusBar />
-      <div className="grid gap-6 xl:items-start xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.55fr)_minmax(0,1fr)]">
+      {showTableBoard ? (
+        <TableBoard
+          onSelect={(table: PosTableRow) => {
+            // Real route per table — the biller can bookmark/refresh/back like any page.
+            router.push(`/orders/table/${encodeURIComponent(table.number)}`);
+          }}
+          onTakeaway={() => setOrderType("takeaway")}
+        />
+      ) : null}
+      {!showTableBoard ? (
+        <button
+          type="button"
+          onClick={() => router.push("/orders")}
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border-subtle bg-white px-3 py-2 text-xs font-semibold text-text-secondary transition hover:border-border-strong"
+        >
+          ← Tables
+        </button>
+      ) : null}
+      <div
+        className={
+          showTableBoard
+            ? "hidden"
+            : ordersRailOpen
+              ? "grid gap-6 xl:items-start xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.55fr)_minmax(0,1fr)]"
+              : "grid gap-6 xl:items-start xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]"
+        }
+      >
         {/* LEFT: Orders list */}
-        <section className="xl:sticky xl:top-6 xl:self-start">
+        <section className={ordersRailOpen ? "xl:sticky xl:top-6 xl:self-start" : "hidden"}>
           <Card className="border border-border-subtle bg-bg-elevated">
             <CardHeader className="border-b border-border-subtle bg-white">
               <CardTitle>Orders</CardTitle>
               <p className="mt-0.5 text-[11px] font-medium text-text-muted">
-                Last 30 minutes · older bills in Invoices
+                All bills · newest first
               </p>
             </CardHeader>
             <CardContent className="p-4">
@@ -1664,7 +1777,7 @@ export function OrderScreenLive({
                           : "bg-bg-surface text-text-secondary hover:bg-border-subtle"
                       ].join(" ")}
                     >
-                      {s === "all" ? `All (${recentOrders.length})` : s}
+                      {s === "all" ? `All (${liveOrders.length})` : s}
                     </button>
                   ))}
                 </div>
@@ -1673,7 +1786,12 @@ export function OrderScreenLive({
                 {filteredOrders.length === 0 ? (
                   <p className="py-6 text-center text-sm text-text-secondary">No orders match your filters.</p>
                 ) : null}
-                {filteredOrders.slice(0, 20).map((order) => {
+                {filteredOrders.length > 200 ? (
+                  <p className="pb-1 text-center text-[11px] text-text-muted">
+                    Showing the 200 newest of {filteredOrders.length} — full history is in Invoices.
+                  </p>
+                ) : null}
+                {filteredOrders.slice(0, 200).map((order) => {
                   const ago = timeAgo(order.createdAt, nowTs);
                   return (
                     <div
@@ -1768,9 +1886,19 @@ export function OrderScreenLive({
         <section className="space-y-4">
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-lg font-semibold tracking-[-0.02em] text-text-primary">Menu</h2>
-            <div className="flex items-center gap-2 rounded-full border border-border-subtle bg-bg-elevated px-3 py-1.5 text-sm font-semibold text-text-primary">
-              <ShoppingCart className="h-3.5 w-3.5 text-text-secondary" />
-              <span className="tabular-nums">{items.reduce((sum, item) => sum + item.quantity, 0)}</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setOrdersRailOpen((open) => !open)}
+                className="cursor-pointer rounded-full border border-border-subtle bg-white px-3 py-1.5 text-xs font-semibold text-text-secondary transition hover:border-border-strong hover:text-text-primary"
+                title={ordersRailOpen ? "Hide the orders list" : "Show the orders list"}
+              >
+                {ordersRailOpen ? "Hide orders" : "Show orders"}
+              </button>
+              <div className="flex items-center gap-2 rounded-full border border-border-subtle bg-bg-elevated px-3 py-1.5 text-sm font-semibold text-text-primary">
+                <ShoppingCart className="h-3.5 w-3.5 text-text-secondary" />
+                <span className="tabular-nums">{items.reduce((sum, item) => sum + item.quantity, 0)}</span>
+              </div>
             </div>
           </div>
 
@@ -1790,42 +1918,52 @@ export function OrderScreenLive({
 
           <Card className="border border-border-subtle bg-bg-elevated">
             <CardContent className="space-y-4 p-4">
-            <div className="flex flex-wrap gap-2">
-              {[
-                "All",
-                ...Array.from(
-                  new Set(
-                    categories
-                      .map((item) => item.name)
-                      .filter((name) => typeof name === "string" && name.trim() !== "")
-                  )
-                )
-              ].map((tab) => {
-                const active = activeCategory === tab;
-                return (
-                  <button
-                    key={tab}
-                    type="button"
-                    onClick={() => setActiveCategory(tab)}
-                    className={[
-                      "relative isolate cursor-pointer rounded-full px-4 py-2 text-sm font-semibold outline-none transition-[transform,color,border-color,background-color,box-shadow] duration-200 ease-out",
-                      "focus-visible:ring-4 focus-visible:ring-accent-primary/12",
-                      active
-                        ? "text-white"
-                        : "border border-border-subtle bg-bg-elevated text-text-secondary hover:border-border-strong hover:text-text-primary hover:bg-white"
-                    ].join(" ")}
-                  >
-                    {active ? (
-                      <motion.span
-                        layoutId="posActiveCategoryPill"
-                        className="absolute inset-0 -z-10 rounded-full bg-text-primary shadow-[0_10px_26px_rgba(28,26,23,0.14)]"
-                        transition={{ duration: motionTokens.durations.slow, ease: motionTokens.easing }}
-                      />
-                    ) : null}
-                    {tab}
-                  </button>
-                );
-              })}
+            <div className="flex items-center gap-2">
+              <select
+                aria-label="Jump to category"
+                className="h-9 w-64 shrink-0 cursor-pointer rounded-xl border border-border-subtle bg-white px-2.5 text-xs font-semibold text-text-primary outline-none md:w-72"
+                value={activeCategory}
+                onChange={(event) => setActiveCategory(event.target.value)}
+              >
+                <option value="All">All items ({menuCatalog.length})</option>
+                {categoryTabs
+                  .filter((tab) => tab !== "All")
+                  .map((tab) => (
+                    <option key={tab} value={tab}>
+                      {tab} ({categoryCounts.get(tab) ?? 0})
+                    </option>
+                  ))}
+              </select>
+
+              <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-0.5">
+                {categoryTabs.map((tab) => {
+                  const active = activeCategory === tab;
+                  const label = tab === "All" ? `All (${menuCatalog.length})` : tab;
+                  return (
+                    <button
+                      key={tab}
+                      type="button"
+                      onClick={() => setActiveCategory(tab)}
+                      className={[
+                        "relative isolate shrink-0 cursor-pointer whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold outline-none transition duration-200",
+                        "focus-visible:ring-4 focus-visible:ring-accent-primary/12",
+                        active
+                          ? "text-white"
+                          : "border border-border-subtle bg-bg-elevated text-text-secondary hover:border-border-strong hover:bg-white hover:text-text-primary"
+                      ].join(" ")}
+                    >
+                      {active ? (
+                        <motion.span
+                          layoutId="posActiveCategoryPill"
+                          className="absolute inset-0 -z-10 rounded-full bg-text-primary shadow-[0_10px_26px_rgba(28,26,23,0.14)]"
+                          transition={{ duration: motionTokens.durations.slow, ease: motionTokens.easing }}
+                        />
+                      ) : null}
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
               {isAllCategory ? (
@@ -2003,13 +2141,31 @@ export function OrderScreenLive({
                   <option value="takeaway">Takeaway</option>
                 </select>
                 {orderType === "dine_in" ? (
-                  <button
-                    type="button"
-                    onClick={() => setTablePickerOpen(true)}
-                    className="h-11 rounded-2xl border border-border-subtle bg-white px-4 text-left text-sm text-text-primary outline-none transition hover:border-border-strong"
-                  >
-                    {tableNo ? `Table ${tableNo}${runningOrder ? ` · ${runningOrder.orderNumber}` : ""}` : "Select table"}
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setTablePickerOpen(true)}
+                      className="h-11 rounded-2xl border border-border-subtle bg-white px-4 text-left text-sm text-text-primary outline-none transition hover:border-border-strong"
+                    >
+                      {tableNo ? `Table ${tableNo}${runningOrder ? ` · ${runningOrder.orderNumber}` : ""}` : "Select table"}
+                    </button>
+                    {tableNo ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (items.length > 0) {
+                            toast.error("Clear the cart before leaving this table", { durationMs: 2600 });
+                            return;
+                          }
+                          router.push("/orders");
+                        }}
+                        className="h-11 rounded-2xl border border-border-subtle bg-bg-surface px-3 text-xs font-semibold text-text-secondary transition hover:border-border-strong"
+                        title="Back to the table board"
+                      >
+                        Floor
+                      </button>
+                    ) : null}
+                  </>
                 ) : null}
               </div>
 
@@ -2209,6 +2365,47 @@ export function OrderScreenLive({
               </div>
 
               {runningOrder ? (
+                <div className="rounded-2xl border border-border-subtle bg-bg-surface p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-text-secondary">
+                      Running bill
+                    </p>
+                    <p className="text-xs font-semibold text-text-primary">{runningOrder.orderNumber}</p>
+                  </div>
+                  <div className="mt-2 space-y-1">
+                    {(runningOrder.items ?? []).map((line, index) => (
+                      <div
+                        key={`${line.nameSnapshot}-${index}`}
+                        className="flex items-start justify-between gap-2 text-xs"
+                      >
+                        <span className="min-w-0 flex-1 truncate text-text-primary">
+                          {line.quantity} × {line.nameSnapshot}
+                        </span>
+                        <span className="tabular-nums text-text-secondary">
+                          {formatCurrency(line.lineTotal ?? 0)}
+                        </span>
+                      </div>
+                    ))}
+                    {(runningOrder.items ?? []).length === 0 ? (
+                      <p className="text-xs text-text-muted">No items on this bill yet.</p>
+                    ) : null}
+                  </div>
+                  <div className="mt-2 flex items-center justify-between border-t border-border-subtle pt-2 text-sm">
+                    <span className="font-semibold text-text-secondary">Bill total</span>
+                    <span className="font-bold text-text-primary tabular-nums">
+                      {formatCurrency(runningOrder.pricing?.grandTotal ?? 0)}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] text-text-muted capitalize">
+                    {(runningOrder.status ?? "").replaceAll("_", " ")} · {runningOrder.paymentStatus}
+                    {(runningOrder as unknown as { waiterName?: string }).waiterName
+                      ? ` · ${(runningOrder as unknown as { waiterName?: string }).waiterName}`
+                      : ""}
+                  </p>
+                </div>
+              ) : null}
+
+              {runningOrder ? (
                 <div className="space-y-2">
                   <label className="flex items-center gap-2 text-sm text-text-secondary">
                     <input
@@ -2227,6 +2424,14 @@ export function OrderScreenLive({
                     onClick={() => void sendKot(runningOrder.id)}
                   >
                     {kotLoading ? "Sending…" : `Send KOT · ${runningOrder.orderNumber}`}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    className="h-11 w-full rounded-2xl"
+                    disabled={checkoutProcessing}
+                    onClick={() => void beginOrderEdit(runningOrder)}
+                  >
+                    Edit order · {runningOrder.orderNumber}
                   </Button>
                 </div>
               ) : null}

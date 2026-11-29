@@ -2,7 +2,7 @@ import type { ClientSession } from "mongoose";
 
 import { roundPaise, sumPaise, type Paise } from "@/lib/hotel/money";
 import { nextInvoiceNumber } from "@/lib/hotel/invoice";
-import { nightTax, normalizeSlabs, type GstSlab } from "@/lib/hotel/tax";
+import { inclusiveNightTax, normalizeSlabs, type GstSlab } from "@/lib/hotel/tax";
 import { Folio, FolioCharge, HotelPayment, Reservation, RoomNight } from "@/models";
 
 const DAY_KEY = (date: Date | string) => new Date(date).toISOString().slice(0, 10);
@@ -86,14 +86,15 @@ export async function postRoomNights(params: {
   for (const night of nights) {
     const key = `${String(night.reservationId)}:${DAY_KEY(night.date)}`;
     if (posted.has(key)) continue;
-    const tax = nightTax(night.ratePaise, slabs);
+    const tax = inclusiveNightTax(night.ratePaise, slabs);
     taxPaise += tax.taxPaise;
     docs.push({
       restaurantId: params.restaurantId,
       folioId: folio._id,
       reservationId: folioOwnerId,
       type: "room",
-      amountPaise: roundPaise(night.ratePaise),
+      // Tariff is GST-inclusive → post the taxable base and the tax it contains.
+      amountPaise: roundPaise(tax.basePaise),
       taxPaise: tax.taxPaise,
       taxPercent: tax.percent,
       description: `Room ${DAY_KEY(night.date)}`,

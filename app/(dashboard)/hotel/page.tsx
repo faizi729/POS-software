@@ -106,6 +106,21 @@ export default async function HotelOverviewPage() {
   const inHouseRoomIds = new Set(inHouse.map((stay) => String(stay.roomId)));
   const ticketRoomIds = new Set(openTickets.map((ticket) => String(ticket.roomId)));
 
+  // Repair drifted "occupied" flags: no guest in the room means the flag is stale and
+  // would otherwise keep the room out of availability and show it as full.
+  const driftedRoomIds = rooms
+    .filter((room) => room.status === "occupied" && !inHouseRoomIds.has(String(room._id)))
+    .map((room) => room._id);
+  if (driftedRoomIds.length) {
+    await Room.updateMany(
+      { _id: { $in: driftedRoomIds }, restaurantId: session.restaurantId },
+      { $set: { status: "available" } }
+    ).catch(() => undefined);
+    for (const room of rooms) {
+      if (driftedRoomIds.some((id) => String(id) === String(room._id))) room.status = "available";
+    }
+  }
+
   const roomStates = new Map<string, RoomState>(
     rooms.map((room) => [
       String(room._id),

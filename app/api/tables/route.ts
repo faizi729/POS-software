@@ -26,6 +26,8 @@ export async function GET(request: NextRequest) {
         pricing?: { grandTotal?: number };
       };
 
+      const staleTableIds: string[] = [];
+
       const serialized = tables.map((table) => {
         const co = table.currentOrderId;
         const populated =
@@ -33,22 +35,33 @@ export async function GET(request: NextRequest) {
             ? (co as unknown as PopulatedOrderLean)
             : null;
 
+        // A settled bill must not keep the table marked occupied.
+        const orderFinished = Boolean(
+          populated &&
+            (populated.status === "completed" ||
+              populated.status === "cancelled" ||
+              populated.paymentStatus === "paid")
+        );
+        if (orderFinished && table.status === "occupied") staleTableIds.push(String(table._id));
+        const effectiveStatus = orderFinished && table.status === "occupied" ? "available" : table.status;
+        const activeOrder = populated && !orderFinished ? populated : null;
+
         return {
           id: String(table._id),
           number: table.number,
           label: table.label ?? "",
           capacity: Number(table.capacity ?? 4),
-          status: table.status,
+          status: effectiveStatus,
           section: table.section ?? "",
-          currentOrderId: populated
+          currentOrderId: activeOrder
             ? {
-                id: String(populated._id as { toString(): string } | string),
-                orderNumber: populated.orderNumber,
-                tokenNumber: populated.tokenNumber ?? 0,
-                status: populated.status,
-                paymentStatus: populated.paymentStatus,
+                id: String(activeOrder._id as { toString(): string } | string),
+                orderNumber: activeOrder.orderNumber,
+                tokenNumber: activeOrder.tokenNumber ?? 0,
+                status: activeOrder.status,
+                paymentStatus: activeOrder.paymentStatus,
                 pricing: {
-                  grandTotal: Number(populated.pricing?.grandTotal ?? 0)
+                  grandTotal: Number(activeOrder.pricing?.grandTotal ?? 0)
                 }
               }
             : null,
@@ -62,6 +75,14 @@ export async function GET(request: NextRequest) {
           updatedAt: table.updatedAt?.toISOString?.() ?? undefined
         };
       });
+
+      // Persist the correction so the floor stops reporting stale occupancy.
+      if (staleTableIds.length) {
+        await Table.updateMany(
+          { _id: { $in: staleTableIds }, restaurantId: session.restaurantId },
+          { $set: { status: "available", currentOrderId: null } }
+        ).catch(() => undefined);
+      }
 
       return ok(serialized);
     })(request, {} as any);

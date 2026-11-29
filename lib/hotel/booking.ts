@@ -82,7 +82,7 @@ export async function createReservation(input: CreateReservationInput): Promise<
       checkOut: input.checkOut
     }))
   ) {
-    throw new InventoryConflictError("Room is not available for those dates");
+    throw new InventoryConflictError(`Room ${room.number} is already occupied for those dates`);
   }
 
   const quote = await quoteStay({

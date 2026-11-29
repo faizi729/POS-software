@@ -11,8 +11,9 @@ export function roomState(input: {
   inHouse?: boolean;
   openTicket?: boolean;
 }): RoomState {
+  // Only a checked-in reservation makes a room occupied. The stored `occupied` flag
+  // drifts (cancelled bookings, missed check-outs) and used to make free rooms look full.
   if (input.inHouse) return "occupied";
-  if (input.status === "occupied") return "occupied"; // drifted room flag, still not sellable
   if (input.openTicket || input.status === "maintenance") return "maintenance";
   if (input.status === "dirty") return "dirty";
   return "vacant";

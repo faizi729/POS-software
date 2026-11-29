@@ -130,7 +130,9 @@ test("invoice: numbers are zero-padded and monotonic", () => {
 test("room status: an in-house guest wins over dirty or maintenance flags", () => {
   assert.equal(roomState({ status: "dirty", inHouse: true }), "occupied");
   assert.equal(roomState({ status: "maintenance", inHouse: true, openTicket: true }), "occupied");
-  assert.equal(roomState({ status: "occupied" }), "occupied");
+  // A leftover "occupied" flag with nobody in the room is NOT occupied any more.
+  assert.equal(roomState({ status: "occupied" }), "vacant");
+  assert.equal(roomState({ status: "occupied", inHouse: true }), "occupied");
 });
 
 test("room status: an open ticket outranks dirty", () => {

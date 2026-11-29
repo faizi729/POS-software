@@ -42,6 +42,21 @@ export function nightTax(nightlyPaise: number, slabs: GstSlab[]): { percent: num
   return { percent, taxPaise: round((round(nightlyPaise) * percent) / 100) };
 }
 
+/**
+ * Hotel tariffs are quoted GST-INCLUSIVE: the guest pays `nightlyPaise` and the GST is
+ * carved out of it. Returns the taxable base plus the tax contained in the price, so
+ * `basePaise + taxPaise === nightlyPaise`.
+ */
+export function inclusiveNightTax(
+  nightlyPaise: number,
+  slabs: GstSlab[]
+): { percent: number; taxPaise: number; basePaise: number } {
+  const percent = slabPercentFor(nightlyPaise, slabs);
+  const gross = round(nightlyPaise);
+  const taxPaise = round((gross * percent) / (100 + percent));
+  return { percent, taxPaise, basePaise: round(gross - taxPaise) };
+}
+
 /** Tax across several nights, each taxed at its own slab. */
 export function stayTax(nightlyPaise: number[], slabs: GstSlab[]): number {
   return round(nightlyPaise.reduce((total, rate) => total + nightTax(rate, slabs).taxPaise, 0));

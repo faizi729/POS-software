@@ -36,7 +36,15 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className="w-full overflow-x-clip">
+      {/*
+        Browser extensions (ColorZilla, Grammarly, password managers…) inject attributes
+        such as `cz-shortcut-listen` / `data-*` onto <body> before React hydrates, which
+        makes React report a hydration mismatch for markup we never rendered.
+        This only silences attribute mismatches on <body> itself — real mismatches in the
+        tree below are still reported.
+      */}
       <body
+        suppressHydrationWarning
         className={`${manrope.variable} min-h-screen w-full max-w-full overflow-x-clip antialiased`}
       >
         <UnhandledErrorsListener />
