@@ -50,6 +50,10 @@ export function RoomActionModal({
   const [extending, setExtending] = useState(false);
   const [newCheckOut, setNewCheckOut] = useState(booking?.checkOut ?? today);
 
+  const [cancelling, setCancelling] = useState(false);
+  const [reason, setReason] = useState("");
+  const [waiveFees, setWaiveFees] = useState(false);
+
   const [balance, setBalance] = useState<number | null>(null);
   const [amount, setAmount] = useState("");
   const [method, setMethod] = useState("cash");
@@ -136,6 +140,27 @@ export function RoomActionModal({
       } else {
         setError(message);
       }
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  /** Cancels the booking: policy refund/retention is applied server-side. */
+  async function cancelBooking() {
+    if (!booking) return;
+    setBusy("Cancel");
+    setError(null);
+    try {
+      await request(`/api/hotel/reservations/${booking.id}`, "PATCH", {
+        action: "cancel",
+        ...(reason.trim() ? { reason: reason.trim() } : {}),
+        ...(waiveFees ? { waiveFees: true } : {})
+      });
+      toast.success("Reservation cancelled", { durationMs: 2400 });
+      router.refresh();
+      onClose();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not cancel the reservation");
     } finally {
       setBusy(null);
     }
@@ -239,6 +264,19 @@ export function RoomActionModal({
               >
                 Edit guest
               </Button>
+              {["tentative", "confirmed"].includes(booking.status) ? (
+                <Button
+                  variant="secondary"
+                  className="col-span-2 h-10 border-red-200 text-red-600 hover:border-red-300 hover:bg-red-50"
+                  onClick={() => {
+                    setCancelling((value) => !value);
+                    setExtending(false);
+                    setEditGuest(false);
+                  }}
+                >
+                  {cancelling ? "Keep reservation" : "Cancel reservation"}
+                </Button>
+              ) : null}
             </div>
           ) : (
             <Button
@@ -286,6 +324,42 @@ export function RoomActionModal({
             >
               {busy === "Override" ? "Overriding…" : "Manager override (leave balance open)"}
             </Button>
+          </div>
+        ) : null}
+
+        {cancelling && booking ? (
+          <div className="mt-3 space-y-2 rounded-xl border border-red-200 bg-red-50 p-3">
+            <p className="text-xs font-semibold text-red-800">
+              Cancelling applies your cancellation policy (refund / retention) and releases the room
+              nights, so the dates become bookable again.
+            </p>
+            <input
+              className={field}
+              placeholder="Reason (optional)"
+              value={reason}
+              onChange={(event) => setReason(event.target.value.slice(0, 200))}
+            />
+            <label className="flex items-center gap-2 text-xs font-medium text-red-800">
+              <input
+                type="checkbox"
+                checked={waiveFees}
+                onChange={(event) => setWaiveFees(event.target.checked)}
+                className="size-4"
+              />
+              Waive cancellation fee (manager)
+            </label>
+            <div className="flex gap-2">
+              <Button variant="secondary" className="h-9 flex-1" onClick={() => setCancelling(false)}>
+                Keep it
+              </Button>
+              <Button
+                className="h-9 flex-1 bg-red-600 hover:bg-red-700"
+                disabled={busy !== null}
+                onClick={() => void cancelBooking()}
+              >
+                {busy === "Cancel" ? "Cancelling…" : "Confirm cancel"}
+              </Button>
+            </div>
           </div>
         ) : null}
 

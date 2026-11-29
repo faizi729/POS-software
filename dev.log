@@ -9,49 +9,35 @@
 
  ✓ Starting...
  ✓ Ready in 2.3s
- ○ Compiling /api/orders ...
- ✓ Compiled /api/orders in 772ms (452 modules)
- ✓ Compiled /api/tables in 282ms (454 modules)
- GET /api/orders 200 in 4119ms
- GET /api/tables 200 in 2595ms
- ✓ Compiled /api/auth/login in 345ms (516 modules)
- POST /api/auth/login 200 in 906ms
- ✓ Compiled /api/waiters in 202ms (520 modules)
- POST /api/waiters 201 in 728ms
- GET /api/waiters 200 in 289ms
- POST /api/orders 201 in 442ms
- ✓ Compiled /api/orders/[id]/kot in 121ms (523 modules)
- GET /api/orders 200 in 222ms
- GET /api/tables 200 in 288ms
- POST /api/orders/6b05878497bc4e0bab13f3a3/kot 409 in 1471ms
- GET /api/tables 200 in 297ms
- GET /api/orders 200 in 165ms
- GET /api/orders 200 in 2123ms
- GET /api/tables 200 in 2001ms
- GET /api/orders 200 in 220ms
- GET /api/tables 200 in 284ms
- GET /api/orders 200 in 202ms
- GET /api/tables 200 in 264ms
- GET /api/orders 200 in 257ms
- GET /api/tables 200 in 331ms
- GET /api/orders 200 in 228ms
- GET /api/tables 200 in 277ms
- GET /api/orders 200 in 583ms
- GET /api/tables 200 in 301ms
- GET /api/orders 200 in 209ms
- GET /api/tables 200 in 301ms
- GET /api/orders 200 in 189ms
- GET /api/tables 200 in 239ms
- GET /api/orders 200 in 216ms
- GET /api/tables 200 in 275ms
- GET /api/tables 200 in 231ms
- GET /api/orders 200 in 207ms
- GET /api/tables 200 in 266ms
- GET /api/orders 200 in 224ms
- GET /api/orders 200 in 2368ms
- GET /api/tables 200 in 444ms
- GET /api/orders 200 in 347ms
- GET /api/tables 200 in 354ms
- GET /api/tables 200 in 433ms
- GET /api/orders 200 in 443ms
-[?25h
+ ○ Compiling /orders ...
+ ✓ Compiled /orders in 12.2s (1753 modules)
+ GET /orders 200 in 13359ms
+ ○ Compiling /api/restaurant/config ...
+ GET /orders 200 in 8719ms
+ ✓ Compiled /api/restaurant/config in 5.9s (1778 modules)
+ GET /api/restaurant/config 200 in 6742ms
+ ○ Compiling /dashboard ...
+ ✓ Compiled /dashboard in 6.6s (2745 modules)
+ GET /dashboard 200 in 9135ms
+ GET /orders 200 in 8623ms
+ ○ Compiling /api/waiters ...
+ ✓ Compiled /api/waiters in 3.1s (2771 modules)
+ GET /api/tables 200 in 4353ms
+ GET /api/tables 200 in 4311ms
+ GET /api/waiters 200 in 4364ms
+ GET /api/floors 200 in 4426ms
+ GET /api/floors 200 in 4391ms
+ GET /api/waiters 200 in 4424ms
+ GET /hotel 200 in 4913ms
+ ○ Compiling /rooms ...
+ ✓ Compiled /rooms in 1747ms (2789 modules)
+ GET /api/tables 200 in 2490ms
+ GET /api/floors 200 in 2581ms
+ GET /rooms 200 in 3918ms
+ GET /orders 200 in 933ms
+ GET /api/tables 200 in 363ms
+ GET /api/floors 200 in 426ms
+ GET /api/tables 200 in 371ms
+ GET /api/floors 200 in 496ms
+ GET /api/tables 200 in 268ms
+ GET /api/floors 200 in 509ms
