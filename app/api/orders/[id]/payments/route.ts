@@ -4,7 +4,7 @@ import { ok, handleRouteError } from "@/lib/api/response";
 import { withAuth } from "@/lib/auth/with-auth";
 import { connectToDatabase } from "@/lib/db/connect";
 import { paymentSchema } from "@/lib/validators/order";
-import { Order, Payment, Table } from "@/models";
+import { Order, Payment } from "@/models";
 import { createPayment } from "@/server/repositories/mongo-repository";
 import { trackOrderPayment } from "@/server/services/crm-service";
 
@@ -58,16 +58,9 @@ export async function POST(request: NextRequest, context: RouteContext) {
           }
         );
 
-        // Settled → the table goes free immediately.
-        if (fullyPaid) {
-          const tableNo = String((order as { tableNo?: string } | null)?.tableNo ?? "").trim();
-          if (tableNo) {
-            await Table.findOneAndUpdate(
-              { restaurantId: session.restaurantId, number: tableNo },
-              { $set: { status: "available", currentOrderId: null } }
-            ).catch(() => undefined);
-          }
-        }
+        // NOTE: a settled bill does not free its table — the floor stays occupied until
+        // staff release it (POS "Release" / table status), so a just-served table is never
+        // resold while the guests are still sitting.
       } catch {
         // the payment itself is already recorded; never fail it over order bookkeeping
       }

@@ -35,16 +35,14 @@ export async function GET(request: NextRequest) {
             ? (co as unknown as PopulatedOrderLean)
             : null;
 
-        // A settled bill must not keep the table marked occupied.
-        const orderFinished = Boolean(
-          populated &&
-            (populated.status === "completed" ||
-              populated.status === "cancelled" ||
-              populated.paymentStatus === "paid")
-        );
-        if (orderFinished && table.status === "occupied") staleTableIds.push(String(table._id));
-        const effectiveStatus = orderFinished && table.status === "occupied" ? "available" : table.status;
-        const activeOrder = populated && !orderFinished ? populated : null;
+        // A taken table stays occupied until staff release it. Only a cancelled bill (or a link
+        // to a deleted order) frees it automatically — paying/completing must NOT clear it.
+        const orderCancelled = Boolean(populated && populated.status === "cancelled");
+        const orphanedLink = Boolean(co && !populated);
+        const shouldFree = table.status === "occupied" && (orderCancelled || orphanedLink);
+        if (shouldFree) staleTableIds.push(String(table._id));
+        const effectiveStatus = shouldFree ? "available" : table.status;
+        const activeOrder = populated && !orderCancelled ? populated : null;
 
         return {
           id: String(table._id),

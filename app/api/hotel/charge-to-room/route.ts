@@ -9,6 +9,7 @@ import { activeReservationForRoom, postFolioCharge } from "@/lib/hotel/folio";
 import { toPaise } from "@/lib/hotel/money";
 import { requireModuleForTenant } from "@/lib/modules";
 import { Order, Room } from "@/models";
+import { FolioCharge } from "@/models";
 
 const schema = z.object({
   roomId: z.string().regex(/^[0-9a-fA-F]{24}$/).optional(),
@@ -49,6 +50,26 @@ export async function POST(request: NextRequest) {
       const reservation = await activeReservationForRoom(session.restaurantId, String(room._id));
       if (!reservation) return fail("No in-house guest in that room", 409);
 
+      // Idempotent: one folio charge per POS order, so a retry/double-click never duplicates
+      // the money on the guest's bill.
+      if (parsed.data.orderId) {
+        const existing = await FolioCharge.findOne({
+          restaurantId: session.restaurantId,
+          orderId: parsed.data.orderId,
+          type: "fnb"
+        })
+          .select("_id reservationId amountPaise")
+          .lean();
+        if (existing) {
+          return ok({
+            folioChargeId: String(existing._id),
+            reservationId: String(existing.reservationId),
+            roomNumber: room.number,
+            duplicate: true
+          });
+        }
+      }
+
       const taxPercent = parsed.data.taxPercent ?? 0;
       const amountPaise = toPaise(parsed.data.amount);
       const charge = await postFolioCharge({
@@ -72,7 +93,10 @@ export async function POST(request: NextRequest) {
         meta: { room: room.number, amountPaise, orderId: parsed.data.orderId ?? null }
       });
 
-      return ok({ folioChargeId: String(charge._id), reservationId: String(reservation._id) }, { status: 201 });
+      return ok(
+        { folioChargeId: String(charge._id), reservationId: String(reservation._id), roomNumber: room.number },
+        { status: 201 }
+      );
     })(request, {});
   } catch (error) {
     return handleRouteError(error);

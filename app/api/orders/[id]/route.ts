@@ -91,8 +91,9 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
       ...(waiterName ? { waiterName } : {})
     });
 
-    // A finished order (cancelled or completed) must never leave its table blocked.
-    if (payload.status === "cancelled" || payload.status === "completed") {
+    // Only a cancelled order frees its table automatically — a paid/completed bill keeps the
+    // table occupied until staff release it from the floor.
+    if (payload.status === "cancelled") {
       const tableNo = payload.tableNo || (order as { tableNo?: string }).tableNo;
       if (tableNo) {
         await Table.findOneAndUpdate(

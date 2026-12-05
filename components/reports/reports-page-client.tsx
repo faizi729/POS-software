@@ -78,6 +78,28 @@ type ItemsReport = {
   totalRevenue: number;
 };
 
+type FoodReport = {
+  range: { start: string; end: string };
+  totals: {
+    orders: number;
+    itemsSold: number;
+    revenue: number;
+    foodRevenue: number;
+    avgPerOrder: number;
+    categories: number;
+  };
+  categories: { name: string; qty: number; revenue: number; items: number; share: number }[];
+  items: {
+    name: string;
+    category: string;
+    qty: number;
+    revenue: number;
+    orders: number;
+    avgPrice: number;
+    share: number;
+  }[];
+};
+
 type HeatmapCell = {
   date: string;
   hour: number;
@@ -171,13 +193,16 @@ function shortDate(dateStr: string) {
 
 /* ─── Component ─── */
 
-type Tab = "overview" | "sales" | "tax" | "items" | "heatmap";
+type Tab = "overview" | "sales" | "food" | "tax" | "items" | "heatmap";
 
 export function ReportsPageClient() {
   const [tab, setTab] = useState<Tab>("overview");
   const [salesData, setSalesData] = useState<SalesReport | null>(null);
   const [taxData, setTaxData] = useState<TaxReport | null>(null);
   const [itemsData, setItemsData] = useState<ItemsReport | null>(null);
+  const [foodData, setFoodData] = useState<FoodReport | null>(null);
+  const [foodSort, setFoodSort] = useState<"qty" | "revenue">("qty");
+  const [foodDir, setFoodDir] = useState<"asc" | "desc">("desc");
   const [heatmapData, setHeatmapData] = useState<HeatmapReport | null>(null);
   const [insightsData, setInsightsData] = useState<InsightsReport | null>(null);
   const [loading, setLoading] = useState(false);
@@ -217,6 +242,27 @@ export function ReportsPageClient() {
       const res = await fetch(`/api/reports/tax?year=${y}`);
       const json = (await res.json()) as { data: TaxReport };
       setTaxData(json.data);
+    } catch {
+      /* ignore */
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  // ── Fetch Food (item) report ──
+  async function fetchFood(sort?: "qty" | "revenue", dir?: "asc" | "desc") {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams({
+        start: startDate,
+        end: endDate,
+        sort: sort ?? foodSort,
+        dir: dir ?? foodDir
+      });
+      if (paymentMethod && paymentMethod !== "all") params.set("method", paymentMethod);
+      const res = await fetch(`/api/reports/food?${params}`);
+      const json = (await res.json()) as { data: FoodReport };
+      setFoodData(json.data);
     } catch {
       /* ignore */
     } finally {
@@ -272,6 +318,7 @@ export function ReportsPageClient() {
     if (tab === "overview") fetchInsights();
     if (tab === "tax") fetchTax();
     if (tab === "items") fetchItems();
+    if (tab === "food") fetchFood();
     if (tab === "heatmap") fetchHeatmap();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
@@ -298,6 +345,7 @@ export function ReportsPageClient() {
     { key: "overview", label: "Overview", icon: <BarChart3 className="h-4 w-4" /> },
     { key: "heatmap", label: "Heatmap", icon: <Flame className="h-4 w-4" /> },
     { key: "sales", label: "Sales Report", icon: <TrendingUp className="h-4 w-4" /> },
+    { key: "food", label: "Food Report", icon: <ShoppingBag className="h-4 w-4" /> },
     { key: "tax", label: "Tax Report", icon: <FileText className="h-4 w-4" /> },
     { key: "items", label: "Item Performance", icon: <ShoppingBag className="h-4 w-4" /> }
   ];
@@ -361,6 +409,28 @@ export function ReportsPageClient() {
           setEndDate={setEndDate}
           setPaymentMethod={setPaymentMethod}
           onApply={() => fetchSales()}
+          onPreset={applyPreset}
+        />
+      ) : null}
+
+      {/* ═══════════ FOOD TAB ═══════════ */}
+      {tab === "food" ? (
+        <FoodTab
+          data={foodData}
+          startDate={startDate}
+          endDate={endDate}
+          paymentMethod={paymentMethod}
+          setStartDate={setStartDate}
+          setEndDate={setEndDate}
+          setPaymentMethod={setPaymentMethod}
+          sort={foodSort}
+          dir={foodDir}
+          onSort={(nextSort, nextDir) => {
+            setFoodSort(nextSort);
+            setFoodDir(nextDir);
+            void fetchFood(nextSort, nextDir);
+          }}
+          onApply={() => void fetchFood()}
           onPreset={applyPreset}
         />
       ) : null}
@@ -1049,6 +1119,270 @@ function SalesTab({
 /* ═══════════════════════════════════════════════════════════════════
    TAX TAB
    ═══════════════════════════════════════════════════════════════════ */
+
+/* ═══════════════════════════════════════════════════════════════════
+   FOOD TAB
+   ═══════════════════════════════════════════════════════════════════ */
+
+const filterSelect =
+  "h-10 rounded-xl border border-border-subtle bg-white px-3 text-sm text-text-primary outline-none";
+
+function FoodTab({
+  data,
+  startDate,
+  endDate,
+  paymentMethod,
+  setStartDate,
+  setEndDate,
+  setPaymentMethod,
+  sort,
+  dir,
+  onSort,
+  onApply,
+  onPreset
+}: {
+  data: FoodReport | null;
+  startDate: string;
+  endDate: string;
+  paymentMethod: string;
+  setStartDate: (v: string) => void;
+  setEndDate: (v: string) => void;
+  setPaymentMethod: (v: string) => void;
+  sort: "qty" | "revenue";
+  dir: "asc" | "desc";
+  onSort: (sort: "qty" | "revenue", dir: "asc" | "desc") => void;
+  onApply: () => void;
+  onPreset: (preset: string) => void;
+}) {
+  const [preset, setPreset] = useState("30days");
+
+  function exportCsv() {
+    if (!data) return;
+    const headers = ["Item", "Category", "Qty sold", "Orders", "Revenue", "Avg price", "Share %"];
+    const rows = data.items.map((row) => [
+      row.name,
+      row.category,
+      String(row.qty),
+      String(row.orders),
+      row.revenue.toFixed(2),
+      row.avgPrice.toFixed(2),
+      row.share.toFixed(1)
+    ]);
+    downloadCsv(`food-report-${startDate}-to-${endDate}.csv`, headers, rows);
+  }
+
+  return (
+    <div className="space-y-6">
+      <Card>
+        <CardContent className="p-4">
+          <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="space-y-1">
+                <p className="text-xs font-semibold text-text-secondary">Range</p>
+                <select
+                  className={filterSelect}
+                  value={preset}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setPreset(value);
+                    if (value !== "custom") onPreset(value);
+                  }}
+                >
+                  <option value="30days">Last 30 days</option>
+                  <option value="today">Today</option>
+                  <option value="week">Last 7 days (weekly)</option>
+                  <option value="biweekly">Last 14 days (bi-weekly)</option>
+                  <option value="month">This month</option>
+                  <option value="lastMonth">Last month</option>
+                  <option value="last2Months">Last 2 months</option>
+                  <option value="last3Months">Last 3 months</option>
+                  <option value="last6Months">Last 6 months</option>
+                  <option value="year">This year</option>
+                  <option value="custom">Custom dates</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <p className="text-xs font-semibold text-text-secondary">Start date</p>
+                <input
+                  type="date"
+                  className={filterSelect}
+                  value={startDate}
+                  onChange={(event) => {
+                    setPreset("custom");
+                    setStartDate(event.target.value);
+                  }}
+                />
+              </div>
+              <div className="space-y-1">
+                <p className="text-xs font-semibold text-text-secondary">End date</p>
+                <input
+                  type="date"
+                  className={filterSelect}
+                  value={endDate}
+                  onChange={(event) => {
+                    setPreset("custom");
+                    setEndDate(event.target.value);
+                  }}
+                />
+              </div>
+              <div className="space-y-1">
+                <p className="text-xs font-semibold text-text-secondary">Payment method</p>
+                <select
+                  className={`${filterSelect} capitalize`}
+                  value={paymentMethod}
+                  onChange={(event) => setPaymentMethod(event.target.value)}
+                >
+                  <option value="all">All</option>
+                  <option value="cash">Cash</option>
+                  <option value="card">Card</option>
+                  <option value="upi">UPI</option>
+                  <option value="wallet">Wallet</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <p className="text-xs font-semibold text-text-secondary">Sort by</p>
+                <select
+                  className={filterSelect}
+                  value={`${sort}:${dir}`}
+                  onChange={(event) => {
+                    const [key, direction] = event.target.value.split(":") as [
+                      "qty" | "revenue",
+                      "asc" | "desc"
+                    ];
+                    onSort(key, direction);
+                  }}
+                >
+                  <option value="qty:desc">Qty sold · high to low</option>
+                  <option value="qty:asc">Qty sold · low to high</option>
+                  <option value="revenue:desc">Revenue · high to low</option>
+                  <option value="revenue:asc">Revenue · low to high</option>
+                </select>
+              </div>
+              <Button onClick={onApply} className="h-10 bg-accent-primary hover:bg-accent-primary-hover">
+                Apply
+              </Button>
+            </div>
+            <Button variant="secondary" className="h-10" onClick={exportCsv} disabled={!data}>
+              <Download className="mr-2 h-4 w-4" /> Export CSV
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      {data ? (
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+          <StatCard
+            title="Items sold"
+            value={String(data.totals.itemsSold)}
+            delta={`${data.totals.categories} categories`}
+            icon={<ShoppingBag className="h-5 w-5" />}
+          />
+          <StatCard
+            title="Food revenue"
+            value={formatCurrency(data.totals.foodRevenue)}
+            delta={`${data.totals.orders} orders`}
+            icon={<TrendingUp className="h-5 w-5" />}
+          />
+          <StatCard
+            title="Avg order value"
+            value={formatCurrency(data.totals.avgPerOrder)}
+            delta="per order incl. tax"
+            icon={<Wallet className="h-5 w-5" />}
+          />
+          <StatCard
+            title="Top seller"
+            value={data.items[0]?.name ?? "—"}
+            delta={data.items[0] ? `${data.items[0].qty} sold · ${formatCurrency(data.items[0].revenue)}` : "no sales"}
+            icon={<Sparkles className="h-5 w-5" />}
+          />
+        </div>
+      ) : (
+        <p className="py-8 text-center text-sm text-text-secondary">No food sales in this range.</p>
+      )}
+
+      {data && data.categories.length > 0 ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Category performance</CardTitle>
+          </CardHeader>
+          <CardContent className="pt-2">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Category</TableHead>
+                  <TableHead className="text-right">Items</TableHead>
+                  <TableHead className="text-right">Qty sold</TableHead>
+                  <TableHead className="text-right">Revenue</TableHead>
+                  <TableHead className="text-right">Share</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {data.categories.map((row) => (
+                  <TableRow key={row.name}>
+                    <TableCell className="font-semibold text-text-primary">{row.name}</TableCell>
+                    <TableCell className="text-right">{row.items}</TableCell>
+                    <TableCell className="text-right">{row.qty}</TableCell>
+                    <TableCell className="text-right font-medium text-text-primary">
+                      {formatCurrency(row.revenue)}
+                    </TableCell>
+                    <TableCell className="text-right">{row.share.toFixed(1)}%</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {data ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Item performance</CardTitle>
+          </CardHeader>
+          <CardContent className="pt-2">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Item</TableHead>
+                  <TableHead>Category</TableHead>
+                  <TableHead className="text-right">Qty sold</TableHead>
+                  <TableHead className="text-right">Orders</TableHead>
+                  <TableHead className="text-right">Avg price</TableHead>
+                  <TableHead className="text-right">Revenue</TableHead>
+                  <TableHead className="text-right">Share</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {data.items.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={7} className="py-8 text-center text-text-secondary">
+                      No food items sold in this range.
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  data.items.map((row) => (
+                    <TableRow key={`${row.category}-${row.name}`}>
+                      <TableCell className="font-semibold text-text-primary">{row.name}</TableCell>
+                      <TableCell className="text-text-secondary">{row.category}</TableCell>
+                      <TableCell className="text-right">{row.qty}</TableCell>
+                      <TableCell className="text-right">{row.orders}</TableCell>
+                      <TableCell className="text-right">{formatCurrency(row.avgPrice)}</TableCell>
+                      <TableCell className="text-right font-medium text-text-primary">
+                        {formatCurrency(row.revenue)}
+                      </TableCell>
+                      <TableCell className="text-right">{row.share.toFixed(1)}%</TableCell>
+                    </TableRow>
+                  ))
+                )}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      ) : null}
+    </div>
+  );
+}
+
 
 function TaxTab({
   data,

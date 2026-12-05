@@ -175,6 +175,16 @@ export function AppShellClient({
     }
   }, []);
 
+  // Pages can ask for a specific sidebar state (e.g. opening a table collapses it).
+  useEffect(() => {
+    function onSidebarRequest(event: Event) {
+      const collapsed = Boolean((event as CustomEvent<{ collapsed?: boolean }>).detail?.collapsed);
+      setSidebarCollapsed(collapsed);
+    }
+    window.addEventListener("pos:sidebar", onSidebarRequest as EventListener);
+    return () => window.removeEventListener("pos:sidebar", onSidebarRequest as EventListener);
+  }, []);
+
   useEffect(() => {
     try {
       window.localStorage.setItem("pos.sidebarCollapsed", sidebarCollapsed ? "1" : "0");

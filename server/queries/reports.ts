@@ -1,6 +1,7 @@
 import { Types } from "mongoose";
 import { connectToDatabase } from "@/lib/db/connect";
 import { Order, Payment } from "@/models";
+import { FolioCharge } from "@/models";
 
 /* ─────────────────────── helpers ─────────────────────── */
 
@@ -32,6 +33,9 @@ export type SalesReportResult = {
   dailySales: { date: string; revenue: number; orders: number; tax: number }[];
   channelBreakdown: { channel: string; revenue: number; orders: number }[];
   paymentBreakdown: { method: string; total: number; count: number }[];
+  /** POS orders settled to a hotel folio (money lives on the guest bill, not in POS revenue). */
+  roomChargedTotal: number;
+  roomChargedCount: number;
 };
 
 export async function getSalesReport(params: {
@@ -71,8 +75,24 @@ export async function getSalesReport(params: {
     filteredOrders = orders.filter((o) => paidIds.has((o as any)._id.toString()));
   }
 
-  const completed = filteredOrders.filter((o) => o.status !== "cancelled");
-  const cancelled = filteredOrders.filter((o) => o.status === "cancelled");
+  // ── room-charged orders belong to the hotel folio — never counted twice ──
+  const roomChargedDocs = await FolioCharge.find({
+    restaurantId: rid,
+    type: "fnb",
+    orderId: { $ne: null }
+  })
+    .select({ orderId: 1 })
+    .lean();
+  const roomChargedIds = new Set(roomChargedDocs.map((row) => String(row.orderId)));
+
+  const posOrders = filteredOrders.filter((o) => !roomChargedIds.has(String((o as any)._id)));
+  const roomChargedOrders = filteredOrders.filter(
+    (o) => roomChargedIds.has(String((o as any)._id)) && o.status !== "cancelled"
+  );
+  const roomChargedTotal = roomChargedOrders.reduce((sum, o) => sum + (o.pricing?.grandTotal ?? 0), 0);
+
+  const completed = posOrders.filter((o) => o.status !== "cancelled");
+  const cancelled = posOrders.filter((o) => o.status === "cancelled");
 
   const totalRevenue = completed.reduce((s, o) => s + (o.pricing?.grandTotal ?? 0), 0);
   const totalTax = completed.reduce((s, o) => s + (o.pricing?.tax ?? 0), 0);
@@ -122,7 +142,9 @@ export async function getSalesReport(params: {
     discountTotal,
     dailySales: [...dailyMap.values()].sort((a, b) => a.date.localeCompare(b.date)),
     channelBreakdown: [...channelMap.values()],
-    paymentBreakdown: paymentAgg.map((p) => ({ method: p._id, total: p.total, count: p.count }))
+    paymentBreakdown: paymentAgg.map((p) => ({ method: p._id, total: p.total, count: p.count })),
+    roomChargedTotal,
+    roomChargedCount: roomChargedOrders.length
   };
 }
 

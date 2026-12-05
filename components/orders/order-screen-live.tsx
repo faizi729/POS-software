@@ -662,16 +662,18 @@ export function OrderScreenLive({
   const [itemsPageSize, setItemsPageSize] = useState<10 | 20 | 50>(10);
   const [itemsPage, setItemsPage] = useState(1);
   const [tableNo, setTableNo] = useState(initialTableNo ?? "");
-  const [ordersRailOpen, setOrdersRailOpen] = useState(true);
+  // Table view starts with the orders rail closed; the biller can open it any time.
+  const [ordersRailOpen, setOrdersRailOpen] = useState(!initialTableNo);
 
   // Remember whether the biller keeps the "Orders" rail visible.
   useEffect(() => {
+    if (initialTableNo) return; // table view always opens compact
     try {
       setOrdersRailOpen(window.localStorage.getItem("pos.ordersRail") !== "0");
     } catch {
       // storage blocked: default open
     }
-  }, []);
+  }, [initialTableNo]);
 
   useEffect(() => {
     try {
@@ -681,10 +683,20 @@ export function OrderScreenLive({
     }
   }, [ordersRailOpen]);
 
-  // Route-based flow (/orders/table/[number]): resolve the table id so occupancy updates work.
+  // Route-based flow: /orders/table/[number] → resolve the table id for occupancy updates.
   useEffect(() => {
     if (!initialTableNo) return;
     let cancelled = false;
+
+    // Opening a table gives the floor + menu the full width: collapse the sidebar and rail.
+    setOrdersRailOpen(false);
+    try {
+      window.localStorage.setItem("pos.ordersRail", "0");
+      window.dispatchEvent(new CustomEvent("pos:sidebar", { detail: { collapsed: true } }));
+    } catch {
+      // storage/events blocked: layout stays as-is
+    }
+
     (async () => {
       try {
         const res = await fetch("/api/tables", { cache: "no-store" });
@@ -729,6 +741,31 @@ export function OrderScreenLive({
   const [orderType, setOrderType] = useState<"dine_in" | "takeaway">("dine_in");
   const [paymentMethod, setPaymentMethod] = useState("card");
   const [roomChargeNumber, setRoomChargeNumber] = useState("");
+  const [roomChargeId, setRoomChargeId] = useState("");
+  const [inhouseRooms, setInhouseRooms] = useState<
+    Array<{ roomId: string; number: string; guestName: string; reservationId: string }>
+  >([]);
+
+  // Charge-to-room only offers rooms with an in-house guest (checked-in reservations).
+  useEffect(() => {
+    if (paymentMethod !== "room") return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/hotel/inhouse-rooms", { cache: "no-store" });
+        if (!res.ok) return;
+        const payload = (await res.json().catch(() => ({}))) as {
+          data?: Array<{ roomId: string; number: string; guestName: string; reservationId: string }>;
+        };
+        if (!cancelled) setInhouseRooms(payload.data ?? []);
+      } catch {
+        // non-blocking: the select simply stays empty
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [paymentMethod]);
   const [checkoutPaymentStatus, setCheckoutPaymentStatus] = useState<"paid" | "unpaid">("paid");
   const [checkoutProcessing, setCheckoutProcessing] = useState(false);
   const [printBillLoading, setPrintBillLoading] = useState(false);
@@ -1371,7 +1408,7 @@ export function OrderScreenLive({
         throw new Error(payload?.error || "Failed to create order");
       }
 
-      const orderPayload = (await orderResponse.json()) as { data: { id: string } };
+      const orderPayload = (await orderResponse.json()) as { data: { id: string; orderNumber?: string } };
 
       // By default, immediately submit the order to "placed"
       const submitRes = await fetch(`/api/orders/${orderPayload.data.id}/submit`, { method: "POST" });
@@ -1400,13 +1437,16 @@ export function OrderScreenLive({
 
       if (checkoutPaymentStatus === "paid") {
         if (paymentMethod === "room") {
+          const selectedRoom = inhouseRooms.find((room) => room.roomId === roomChargeId);
+          if (!selectedRoom) throw new Error("Select an in-house room to charge this bill to");
+
           const chargeRes = await fetch("/api/hotel/charge-to-room", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              roomNumber: roomChargeNumber.trim(),
+              roomId: roomChargeId,
               amount: total,
-              description: `POS ${orderPayload.data.id.slice(-6)}`,
+              description: `${orderPayload.data.orderNumber ?? "POS"} · Room ${selectedRoom.number}`,
               orderId: orderPayload.data.id
             })
           });
@@ -1414,6 +1454,17 @@ export function OrderScreenLive({
             const payload = await chargeRes.json().catch(() => ({} as any));
             throw new Error(payload?.error || "Could not charge to room");
           }
+
+          // Settled to the guest folio (no Payment row) — mark the order closed so it can't be
+          // billed a second time. Revenue is reported from the hotel folio, not from POS.
+          await fetch(`/api/orders/${orderPayload.data.id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ status: "completed", paymentStatus: "paid" })
+          }).catch(() => undefined);
+
+          setRoomChargeId("");
+          setRoomChargeNumber("");
         } else {
           const payRes = await fetch(`/api/orders/${orderPayload.data.id}/payments`, {
             method: "POST",
@@ -1641,8 +1692,17 @@ export function OrderScreenLive({
     startTransition(() => router.refresh());
   }
 
+  const tableScope = (initialTableNo ?? "").trim().toLowerCase();
+  const tableScopedOrders = useMemo(
+    () =>
+      tableScope
+        ? liveOrders.filter((order) => String(order.tableNo ?? "").trim().toLowerCase() === tableScope)
+        : liveOrders,
+    [liveOrders, tableScope]
+  );
+
   const filteredOrders = useMemo(() => {
-    return liveOrders.filter((o) => {
+    return tableScopedOrders.filter((o) => {
       if (orderStatusFilter !== "all" && o.status !== orderStatusFilter) return false;
       if (orderSearch) {
         const q = orderSearch.toLowerCase();
@@ -1653,7 +1713,7 @@ export function OrderScreenLive({
       }
       return true;
     });
-  }, [liveOrders, orderStatusFilter, orderSearch]);
+  }, [tableScopedOrders, orderStatusFilter, orderSearch]);
 
   async function beginOrderEdit(order: RecentOrder) {
     setEditingOrderId(order.id);
@@ -1749,7 +1809,9 @@ export function OrderScreenLive({
             <CardHeader className="border-b border-border-subtle bg-white">
               <CardTitle>Orders</CardTitle>
               <p className="mt-0.5 text-[11px] font-medium text-text-muted">
-                All bills · newest first
+                {initialTableNo
+                  ? `Table ${initialTableNo} · only bills on this table`
+                  : "All bills · newest first"}
               </p>
             </CardHeader>
             <CardContent className="p-4">
@@ -1777,7 +1839,7 @@ export function OrderScreenLive({
                           : "bg-bg-surface text-text-secondary hover:bg-border-subtle"
                       ].join(" ")}
                     >
-                      {s === "all" ? `All (${liveOrders.length})` : s}
+                      {s === "all" ? `All (${tableScopedOrders.length})` : s}
                     </button>
                   ))}
                 </div>
@@ -2222,12 +2284,31 @@ export function OrderScreenLive({
                   </select>
                 ) : null}
                 {checkoutPaymentStatus === "paid" && paymentMethod === "room" ? (
-                  <input
-                    className="col-span-2 h-11 rounded-2xl border border-border-subtle bg-white px-4 text-sm"
-                    placeholder="Room number"
-                    value={roomChargeNumber}
-                    onChange={(event) => setRoomChargeNumber(event.target.value)}
-                  />
+                  <div className="col-span-2 space-y-1">
+                    <select
+                      className="h-11 w-full rounded-2xl border border-border-subtle bg-white px-3 text-sm text-text-primary outline-none"
+                      value={roomChargeId}
+                      onChange={(event) => {
+                        const next = event.target.value;
+                        const room = inhouseRooms.find((row) => row.roomId === next);
+                        setRoomChargeId(next);
+                        setRoomChargeNumber(room?.number ?? "");
+                      }}
+                    >
+                      <option value="">Select in-house room</option>
+                      {inhouseRooms.map((room) => (
+                        <option key={room.roomId} value={room.roomId}>
+                          Room {room.number}
+                          {room.guestName ? ` · ${room.guestName}` : ""}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="text-[11px] text-text-muted">
+                      {inhouseRooms.length === 0
+                        ? "No checked-in rooms right now — check the guest in from the hotel front desk."
+                        : "Only rooms with an in-house guest are listed; the bill is posted to that folio."}
+                    </p>
+                  </div>
                 ) : null}
               </div>
 

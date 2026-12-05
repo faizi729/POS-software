@@ -8,77 +8,48 @@
    - Environments: .env
 
  ✓ Starting...
- ✓ Ready in 2.3s
+ ✓ Ready in 2.4s
  ○ Compiling /orders ...
- ✓ Compiled /orders in 12.2s (1753 modules)
- GET /orders 200 in 13359ms
- ○ Compiling /api/restaurant/config ...
- GET /orders 200 in 8719ms
- ✓ Compiled /api/restaurant/config in 5.9s (1778 modules)
- GET /api/restaurant/config 200 in 6742ms
+ ✓ Compiled /orders in 10.8s (1753 modules)
+ GET /orders 200 in 17407ms
  ○ Compiling /dashboard ...
- ✓ Compiled /dashboard in 6.6s (2745 modules)
- GET /dashboard 200 in 9135ms
- GET /orders 200 in 8623ms
- ○ Compiling /api/waiters ...
- ✓ Compiled /api/waiters in 3.1s (2771 modules)
- GET /api/tables 200 in 4353ms
- GET /api/tables 200 in 4311ms
- GET /api/waiters 200 in 4364ms
- GET /api/floors 200 in 4426ms
- GET /api/floors 200 in 4391ms
- GET /api/waiters 200 in 4424ms
- GET /hotel 200 in 4913ms
- ○ Compiling /rooms ...
- ✓ Compiled /rooms in 1747ms (2789 modules)
- GET /api/tables 200 in 2490ms
- GET /api/floors 200 in 2581ms
- GET /rooms 200 in 3918ms
- GET /orders 200 in 933ms
- GET /api/tables 200 in 363ms
- GET /api/floors 200 in 426ms
- GET /api/tables 200 in 371ms
- GET /api/floors 200 in 496ms
- GET /api/tables 200 in 268ms
- GET /api/floors 200 in 509ms
- GET /api/tables 200 in 245ms
- GET /api/floors 200 in 351ms
- GET /api/tables 200 in 285ms
- GET /api/floors 200 in 349ms
- GET /api/tables 200 in 299ms
- GET /api/floors 200 in 411ms
- GET /api/tables 200 in 354ms
- GET /api/floors 200 in 468ms
- GET /api/tables 200 in 252ms
- GET /api/floors 200 in 356ms
+ ✓ Compiled /dashboard in 5.6s (2725 modules)
+ GET /dashboard 200 in 7096ms
+ ○ Compiling /api/tables ...
+ ✓ Compiled /api/tables in 829ms (2747 modules)
+ GET /api/tables 200 in 1392ms
+ ✓ Compiled /api/floors in 492ms (2749 modules)
+ GET /api/floors 200 in 1002ms
  ○ Compiling /api/orders ...
- ✓ Compiled /api/orders in 2.1s (2266 modules)
- GET /api/tables 200 in 2564ms
- GET /api/tables 200 in 1584ms
- GET /api/orders 200 in 2674ms
- GET /api/floors 200 in 2694ms
- GET /api/floors 200 in 1707ms
- GET /api/tables 200 in 204ms
- GET /api/floors 200 in 280ms
- GET /api/orders 200 in 308ms
- GET /api/tables 200 in 403ms
- GET /api/floors 200 in 485ms
- GET /api/tables 200 in 280ms
- GET /api/floors 200 in 359ms
- ○ Compiling /api/hotel/reservations/[id] ...
- ✓ Compiled /api/hotel/reservations/[id] in 1225ms (2283 modules)
- GET /api/tables 200 in 293ms
- PATCH /api/hotel/reservations/6b0c172c4a02bdf8d65a92ea 200 in 3305ms
- GET /api/floors 200 in 380ms
- ✓ Compiled /rooms in 292ms (1087 modules)
- GET /rooms 200 in 862ms
- GET /api/tables 200 in 258ms
- GET /api/floors 200 in 331ms
- GET /api/tables 200 in 265ms
- GET /api/floors 200 in 359ms
- GET /api/tables 200 in 270ms
- GET /api/floors 200 in 347ms
- GET /api/tables 200 in 277ms
- GET /api/floors 200 in 359ms
- GET /api/tables 200 in 241ms
- GET /api/floors 200 in 313ms
+ ✓ Compiled /api/orders in 598ms (2754 modules)
+ GET /api/orders 200 in 1027ms
+ ○ Compiling /api/waiters ...
+ ✓ Compiled /api/waiters in 669ms (2757 modules)
+ GET /api/waiters 200 in 1240ms
+ ✓ Compiled in 6.9s (1215 modules)
+ ✓ Compiled in 1943ms (1215 modules)
+ ○ Compiling /orders/table/[number] ...
+ ✓ Compiled /orders/table/[number] in 4.8s (2215 modules)
+ GET /orders/table/table%2001 200 in 7776ms
+ GET /orders/table/03 200 in 894ms
+ ○ Compiling /orders ...
+ ✓ Compiled /orders in 893ms (1016 modules)
+ GET /orders 200 in 2533ms
+ GET /orders/table/table%2001 200 in 858ms
+ GET /orders/table/03 200 in 1396ms
+ ✓ Compiled in 3s (1215 modules)
+ ✓ Compiled in 710ms (1215 modules)
+ GET /orders 200 in 878ms
+ ○ Compiling /api/tables ...
+ ✓ Compiled /api/tables in 1194ms (1049 modules)
+ GET /api/tables 200 in 1820ms
+ ✓ Compiled in 1657ms (1215 modules)
+ ✓ Compiled in 931ms (1215 modules)
+ ✓ Compiled in 920ms (1215 modules)
+ ✓ Compiled in 1368ms (1215 modules)
+ ✓ Compiled in 1074ms (1215 modules)
+ GET /orders 200 in 2218ms
+ ○ Compiling /orders/table/[number] ...
+ ✓ Compiled /orders/table/[number] in 613ms (1051 modules)
+ GET /orders/table/table%2001 200 in 2184ms
+ GET /api/tables 200 in 375ms
