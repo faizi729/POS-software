@@ -60,6 +60,10 @@ const orderSchema = new Schema(
       enum: ["unpaid", "partial", "paid", "refunded"],
       default: "unpaid"
     },
+    /** Sum of successful POS payments, integer paise. */
+    paidAmountPaise: { type: Number, default: 0, min: 0 },
+    /** EDC amount sent to the machine and not resolved yet — reserved so nobody overpays. */
+    pendingPaise: { type: Number, default: 0, min: 0 },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
     paidAt: Date,
     completedAt: Date

@@ -1,5 +1,6 @@
 "use client";
 
+import { REPORT_PAYMENT_METHODS, paymentMethodLabel } from "@/lib/pos/payment-labels";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -480,7 +481,7 @@ function OverviewTab({ data, insights, onPreset }: { data: SalesReport; insights
   }));
 
   const paymentData = data.paymentBreakdown.map((p) => ({
-    name: p.method,
+    name: paymentMethodLabel(p.method),
     value: p.total
   }));
 
@@ -527,7 +528,7 @@ function OverviewTab({ data, insights, onPreset }: { data: SalesReport; insights
         />
         <StatCard
           title="Top Paying Method"
-          value={data.paymentBreakdown[0]?.method ?? "—"}
+          value={paymentMethodLabel(data.paymentBreakdown[0]?.method)}
           delta={data.paymentBreakdown[0] ? formatCurrency(data.paymentBreakdown[0].total) : "—"}
           icon={<CreditCard className="h-5 w-5" />}
         />
@@ -1030,10 +1031,11 @@ function SalesTab({
                   onChange={(e) => setPaymentMethod(e.target.value)}
                 >
                   <option value="all">All</option>
-                  <option value="cash">Cash</option>
-                  <option value="card">Card</option>
-                  <option value="upi">UPI</option>
-                  <option value="wallet">Wallet</option>
+                  {REPORT_PAYMENT_METHODS.map((method) => (
+                    <option key={method} value={method}>
+                      {paymentMethodLabel(method)}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div className="space-y-1">
@@ -1237,10 +1239,11 @@ function FoodTab({
                   onChange={(event) => setPaymentMethod(event.target.value)}
                 >
                   <option value="all">All</option>
-                  <option value="cash">Cash</option>
-                  <option value="card">Card</option>
-                  <option value="upi">UPI</option>
-                  <option value="wallet">Wallet</option>
+                  {REPORT_PAYMENT_METHODS.map((method) => (
+                    <option key={method} value={method}>
+                      {paymentMethodLabel(method)}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div className="space-y-1">

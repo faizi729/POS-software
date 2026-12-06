@@ -1,5 +1,6 @@
 "use client";
 
+import { paymentMethodLabel } from "@/lib/pos/payment-labels";
 import { ArrowRight, ArrowUpRight, Clock, CreditCard, Hash, ShoppingBag, Wallet } from "lucide-react";
 import {
   Bar,
@@ -260,7 +261,7 @@ export function DashboardOverview({
                 paymentMix.map((item) => (
                   <div key={item.method} className="space-y-2">
                     <div className="flex items-center justify-between text-sm font-medium text-text-primary">
-                      <span className="capitalize">{item.method}</span>
+                      <span>{paymentMethodLabel(item.method)}</span>
                       <span>{formatCurrency(item.amount)} ({item.share}%)</span>
                     </div>
                     <div className="h-2 rounded-full bg-bg-surface">

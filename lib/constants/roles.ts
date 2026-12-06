@@ -13,6 +13,24 @@ export const PAYMENT_METHODS = ["cash", "card", "upi", "wallet"] as const;
 export const PAYMENT_STATUSES = ["pending", "completed", "failed", "refunded"] as const;
 export const PAYMENT_ORDER_STATUSES = ["unpaid", "partial", "paid", "refunded"] as const;
 
+/*
+ * POS counter payments (Cash / Paytm EDC / Split). Kept separate from PAYMENT_METHODS so the
+ * generic /api/payments routes can never create an EDC row that skipped the machine.
+ * A successful POS payment is stored as status "completed" — the value every report,
+ * dashboard and CRM query already sums — so nothing outside POS needs to change.
+ */
+export const POS_PAYMENT_METHODS = ["cash", "paytm_edc"] as const;
+/** In-flight EDC states: the money is NOT received yet. */
+export const EDC_PENDING_STATUSES = ["initiated", "sent_to_device", "unknown"] as const;
+/** Every status a Payment row may hold (legacy + POS EDC lifecycle). */
+export const ALL_PAYMENT_STATUSES = [
+  ...PAYMENT_STATUSES,
+  "initiated",
+  "sent_to_device",
+  "cancelled",
+  "unknown"
+] as const;
+
 /* ──── Extension module constants ──── */
 export const INGREDIENT_UNITS = ["kg", "g", "L", "ml", "pcs", "dozen", "bunch", "packet"] as const;
 export const INVENTORY_LOG_TYPES = ["deduction", "restock", "adjustment", "wastage"] as const;

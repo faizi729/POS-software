@@ -1,18 +1,35 @@
 import { NextRequest } from "next/server";
 
-import { ok, handleRouteError } from "@/lib/api/response";
+import { fail, ok, handleRouteError } from "@/lib/api/response";
 import { withAuth } from "@/lib/auth/with-auth";
 import { connectToDatabase } from "@/lib/db/connect";
 import { paymentSchema } from "@/lib/validators/order";
 import { Order, Payment } from "@/models";
 import { createPayment } from "@/server/repositories/mongo-repository";
 import { trackOrderPayment } from "@/server/services/crm-service";
+import { getPaymentSummary } from "@/server/services/pos-payments";
+import { readPaytmConfig } from "@/lib/payments/paytm-edc";
 
 type RouteContext = {
   params: Promise<{
     id: string;
   }>;
 };
+
+/** Payments + totals (total / paid / remaining) for the POS payment dialog. */
+export async function GET(request: NextRequest, context: RouteContext) {
+  try {
+    return await withAuth<RouteContext>(["owner", "manager", "cashier"], async (_req, ctx, session) => {
+      const { id } = await ctx.params;
+      if (!/^[0-9a-fA-F]{24}$/.test(id)) return fail("Order not found", 404);
+      const summary = await getPaymentSummary(id, session.restaurantId);
+      if (!summary) return fail("Order not found", 404);
+      return ok({ ...summary, edcEnabled: readPaytmConfig() !== null });
+    })(request, context);
+  } catch (error) {
+    return handleRouteError(error);
+  }
+}
 
 export async function POST(request: NextRequest, context: RouteContext) {
   return withAuth<RouteContext>(["owner", "manager", "cashier"], async (request, context, session) => {
@@ -24,6 +41,15 @@ export async function POST(request: NextRequest, context: RouteContext) {
       restaurantId: session.restaurantId,
       receivedBy: session.userId
     });
+
+    // Never take money the old way while a Paytm attempt holds part of this bill.
+    await connectToDatabase();
+    const pendingOrder = await Order.findOne({ _id: id, restaurantId: session.restaurantId })
+      .select("pendingPaise")
+      .lean();
+    if (Number(pendingOrder?.pendingPaise ?? 0) > 0) {
+      return fail("A Paytm payment is pending on this bill — finish or check it first", 409);
+    }
 
     const payment = await createPayment({
       ...payload,

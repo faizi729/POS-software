@@ -11,6 +11,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { TablePickerModal, type PosTable } from "@/components/pos/TablePickerModal";
+import { PaymentDialog, type PaymentSummaryView } from "@/components/pos/payment-dialog";
+import { paymentMethodLabel } from "@/lib/pos/payment-labels";
 import { TableBoard, type PosTableRow } from "@/components/pos/table-board";
 import { formatCurrency } from "@/lib/utils/format";
 import { useOrderStore } from "@/store/order-store";
@@ -105,11 +107,54 @@ type RecentOrder = {
   };
   /** Menu value of NC lines (not billed). */
   complimentaryTotal?: number;
+  /** Amount sitting on the Paytm machine, not confirmed yet (paise). */
+  pendingPaise?: number;
   ncReason?: string;
   discountPercent?: number;
   discountReason?: string;
+  /** Successful payments, filled in just before printing (Cash ₹400 + Paytm EDC ₹450). */
+  paymentLines?: Array<{ method: string; amountPaise: number; reference?: string; changePaise?: number }>;
   createdAt?: string;
 };
+
+/** "Cash ₹400.00 · Paytm EDC ₹450.00 (Ref 1234)" rows for the bill. */
+function paymentLinesHtml(order: RecentOrder, rowClass: string) {
+  const lines = order.paymentLines ?? [];
+  if (!lines.length) return "";
+  const rows = lines
+    .map((line) => {
+      const label = paymentMethodLabel(line.method);
+      const ref = line.method === "paytm_edc" && line.reference ? ` (Ref ${escapeHtml(line.reference)})` : "";
+      return `<div class="${rowClass}"><span>${escapeHtml(label)}${ref}</span><span>₹${(line.amountPaise / 100).toFixed(2)}</span></div>`;
+    })
+    .join("");
+  const change = lines.reduce((sum, line) => sum + (line.changePaise ?? 0), 0);
+  const changeRow = change > 0 ? `<div class="${rowClass}"><span>Change returned</span><span>₹${(change / 100).toFixed(2)}</span></div>` : "";
+  return `<div class="${rowClass}" style="margin-top:6px;font-weight:700"><span>Paid by</span><span></span></div>${rows}${changeRow}`;
+}
+
+/** Loads the bill's successful payments so the printout shows the breakdown. */
+async function withPaymentLines(order: RecentOrder): Promise<RecentOrder> {
+  if (!order.id || order.paymentLines) return order;
+  try {
+    const res = await fetch(`/api/orders/${order.id}/payments`, { cache: "no-store" });
+    if (!res.ok) return order;
+    const json = await res.json().catch(() => ({}));
+    const payments = (json?.data?.payments ?? []) as Array<{
+      method: string;
+      status: string;
+      amountPaise: number;
+      reference?: string;
+      changePaise?: number;
+    }>;
+    const paymentLines = payments
+      .filter((row) => row.status === "completed")
+      .map((row) => ({ method: row.method, amountPaise: row.amountPaise, reference: row.reference, changePaise: row.changePaise }));
+    return { ...order, paymentLines };
+  } catch {
+    return order;
+  }
+}
 
 const round2 = (value: number) => Math.round((Number(value) || 0) * 100) / 100;
 
@@ -373,6 +418,7 @@ function buildInvoiceHtml(params: {
         ${pricing.discount > 0 ? `<div class="row"><span>Discount${order.discountPercent ? ` (${order.discountPercent}%)` : ""}</span><span>-₹${pricing.discount.toFixed(2)}</span></div>` : ""}
         ${(order.complimentaryTotal ?? 0) > 0 ? `<div class="row" style="color:#777"><span>NC items (not charged)${order.ncReason ? ` · ${escapeHtml(order.ncReason)}` : ""}</span><span>₹${(order.complimentaryTotal ?? 0).toFixed(2)}</span></div>` : ""}
         <div class="row grand"><span>Grand Total</span><span>₹${pricing.grandTotal.toFixed(2)}</span></div>
+        ${paymentLinesHtml(order, "row")}
       </div>
     </div>
     <div class="inv-footer">
@@ -529,6 +575,7 @@ function renderClonedReceiptHtml(params: {
         ${pricing.discount > 0 ? `<div class="row"><span>Discount${order.discountPercent ? ` (${order.discountPercent}%)` : ""}</span><span>-₹${pricing.discount.toFixed(2)}</span></div>` : ""}
         ${(order.complimentaryTotal ?? 0) > 0 ? `<div class="row"><span>NC (not charged)</span><span>₹${(order.complimentaryTotal ?? 0).toFixed(2)}</span></div>` : ""}
         <div class="row"><span>Total</span><span>₹${pricing.grandTotal.toFixed(2)}</span></div>
+        ${paymentLinesHtml(order, "row")}
       </div>`;
 
     const footerHtml = footerSection
@@ -586,7 +633,8 @@ function formatStyledInline(escaped: string) {
     .replace(/\[big\]([^[]+)\[\/big\]/gi, '<span class="big">$1</span>');
 }
 
-export async function printInvoice(order: RecentOrder, restaurantName: string, gstin?: string, restaurantId?: string) {
+export async function printInvoice(inputOrder: RecentOrder, restaurantName: string, gstin?: string, restaurantId?: string) {
+  const order = await withPaymentLines(inputOrder);
   // Try restaurant-specific cloned receipt first
   let html: string | null = null;
   try {
@@ -754,7 +802,12 @@ export function OrderScreenLive({
   const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
   const [tablePickerOpen, setTablePickerOpen] = useState(false);
   const [orderType, setOrderType] = useState<"dine_in" | "takeaway">("dine_in");
-  const [paymentMethod, setPaymentMethod] = useState("card");
+  /** "" = not chosen yet (never preselected), "counter" = Cash / Paytm EDC / Split, "room" = guest folio. */
+  const [paymentMethod, setPaymentMethod] = useState<"" | "counter" | "room">("");
+  /** Bill open in the Settle (payment) window. */
+  const [settleOrderId, setSettleOrderId] = useState<string | null>(null);
+  /** Settle opened straight from checkout → free the table / leave the table route once paid. */
+  const [settleFromCheckout, setSettleFromCheckout] = useState(false);
   const [roomChargeNumber, setRoomChargeNumber] = useState("");
   const [roomChargeId, setRoomChargeId] = useState("");
   const [inhouseRooms, setInhouseRooms] = useState<
@@ -791,7 +844,8 @@ export function OrderScreenLive({
   const [editingOrderType, setEditingOrderType] = useState<"dine_in" | "takeaway">("dine_in");
   const [editingStatus, setEditingStatus] = useState("draft");
   const [editingPaymentStatus, setEditingPaymentStatus] = useState("unpaid");
-  const [editingPaymentMethod, setEditingPaymentMethod] = useState("cash");
+  const [editingPaymentMethod, setEditingPaymentMethod] = useState("");
+  const [editingPaymentStatusOriginal, setEditingPaymentStatusOriginal] = useState("unpaid");
   const [editingWaiterId, setEditingWaiterId] = useState("");
   const [editingWaiterName, setEditingWaiterName] = useState("");
   const [editingCustomerName, setEditingCustomerName] = useState("");
@@ -1467,6 +1521,10 @@ export function OrderScreenLive({
 
     // Charge-to-room: pick the room BEFORE anything is created. Checking it afterwards
     // left an unpaid order + a fired KOT behind, and a retry made a duplicate order.
+    if (checkoutPaymentStatus === "paid" && !paymentMethod && !staffMeal && cartPayable > 0) {
+      toast.error("Choose how the customer pays", { durationMs: 2600 });
+      return;
+    }
     const chargingToRoom = checkoutPaymentStatus === "paid" && paymentMethod === "room" && !staffMeal;
     if (chargingToRoom && !inhouseRooms.some((room) => room.roomId === roomChargeId)) {
       toast.error("Select an in-house room to charge this bill to", { durationMs: 2800 });
@@ -1507,7 +1565,8 @@ export function OrderScreenLive({
           ncReason: staffMeal ? ncReason.trim() || undefined : undefined,
           discountPercent: discountMode === "percent" && cartDiscount > 0 ? Math.min(100, discountInput) : 0,
           discountReason: cartDiscount > 0 ? discountReason.trim() || undefined : undefined,
-          paymentStatus: checkoutPaymentStatus
+          // Always created unpaid — it becomes paid only from a recorded payment / room charge.
+          paymentStatus: "unpaid"
         })
       });
 
@@ -1547,8 +1606,12 @@ export function OrderScreenLive({
         }
       }
 
+      /** Bill closed right here (NC / ₹0 / room charge) — vs. settled in the payment window. */
+      let closedNow = false;
+      let openSettle = false;
       if (checkoutPaymentStatus === "paid") {
         if (billTotal <= 0) {
+          closedNow = true;
           // Fully NC / 100% discount: nothing to collect — close the bill without a payment.
           await fetch(`/api/orders/${orderPayload.data.id}`, {
             method: "PATCH",
@@ -1593,26 +1656,15 @@ export function OrderScreenLive({
 
           setRoomChargeId("");
           setRoomChargeNumber("");
+          closedNow = true;
         } else {
-          const payRes = await fetch(`/api/orders/${orderPayload.data.id}/payments`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              amount: billTotal,
-              method: paymentMethod,
-              status: "completed",
-              reference: `POS-${Date.now()}`,
-              orderId: orderPayload.data.id
-            })
-          });
-          if (!payRes.ok) {
-            throw new Error("Payment failed");
-          }
+          // Cash / Paytm EDC / Split: taken in the payment window. Nothing is paid until then.
+          openSettle = true;
         }
       }
 
       let orderForPrint: RecentOrder | null = null;
-      if (checkoutPaymentStatus === "paid") {
+      if (closedNow) {
         try {
           const orderDetailsRes = await fetch(`/api/orders/${orderPayload.data.id}`, {
             cache: "no-store"
@@ -1634,16 +1686,23 @@ export function OrderScreenLive({
       toast.success("Order placed", {
         message: staffMeal
           ? "Saved as NC (no charge)"
-          : checkoutPaymentStatus === "paid"
-            ? "Payment captured"
-            : "Saved as unpaid",
+          : closedNow
+            ? "Bill closed"
+            : openSettle
+              ? "Take the payment"
+              : "Saved as unpaid",
         durationMs: 2600
       });
 
       reset();
       clearBillAdjustments();
-      // Paid → free the table. Open tab → keep it selected so the bill stays attached.
-      if (checkoutPaymentStatus === "paid") {
+      if (openSettle) {
+        setSettleFromCheckout(true);
+        setSettleOrderId(orderPayload.data.id);
+      }
+      setPaymentMethod("");
+      // Closed → free the table. Open tab / awaiting payment → keep it so the bill stays attached.
+      if (closedNow) {
         setSelectedTableId(null);
         if (orderType === "dine_in") setTableNo("");
         // Settled on a table route: go back to the floor instead of showing it there.
@@ -1656,7 +1715,7 @@ export function OrderScreenLive({
         if (json?.data?.orders) {
           const refreshedOrders = json.data.orders as RecentOrder[];
           setLiveOrders(refreshedOrders);
-          if (checkoutPaymentStatus === "paid") {
+          if (closedNow) {
             const createdOrder = refreshedOrders.find((order) => order.id === orderPayload.data.id) ?? orderForPrint;
             // Invoice only exists for a completed order.
             if (createdOrder && createdOrder.status === "completed") {
@@ -1670,7 +1729,7 @@ export function OrderScreenLive({
           }
         } else {
           startTransition(() => router.refresh());
-          if (checkoutPaymentStatus === "paid" && orderForPrint?.status === "completed") {
+          if (closedNow && orderForPrint?.status === "completed") {
             await printInvoice(
               orderForPrint,
               restaurant?.name ?? "Restaurant",
@@ -1681,7 +1740,7 @@ export function OrderScreenLive({
         }
       } catch {
         startTransition(() => router.refresh());
-        if (checkoutPaymentStatus === "paid" && orderForPrint?.status === "completed") {
+        if (closedNow && orderForPrint?.status === "completed") {
           await printInvoice(
             orderForPrint,
             restaurant?.name ?? "Restaurant",
@@ -1694,6 +1753,48 @@ export function OrderScreenLive({
       toast.error("Couldn’t place order", { message: err?.message || "Try again", durationMs: 3400 });
     } finally {
       setCheckoutProcessing(false);
+    }
+  }
+
+  async function refreshLiveOrders() {
+    try {
+      const res = await fetch("/api/orders", { cache: "no-store" });
+      const json = await res.json().catch(() => ({}));
+      if (json?.data?.orders) setLiveOrders(json.data.orders as RecentOrder[]);
+      return (json?.data?.orders ?? []) as RecentOrder[];
+    } catch {
+      return [] as RecentOrder[];
+    }
+  }
+
+  /** Fully paid from the Settle window: close it, print the invoice, free the table. */
+  async function handleSettled(summary: PaymentSummaryView) {
+    const fromCheckout = settleFromCheckout;
+    setSettleOrderId(null);
+    setSettleFromCheckout(false);
+    toast.success("Bill paid", { message: summary.orderNumber, durationMs: 2600 });
+
+    await refreshLiveOrders();
+    try {
+      const res = await fetch(`/api/orders/${summary.orderId}`, { cache: "no-store" });
+      const json = await res.json().catch(() => ({}));
+      const order = json?.data as RecentOrder | undefined;
+      if (order && order.status === "completed") {
+        await printInvoice(
+          { ...order, id: order.id ?? summary.orderId },
+          restaurant?.name ?? "Restaurant",
+          restaurant?.settings?.gstin,
+          (restaurant as any)?.id || (restaurant as any)?._id
+        );
+      }
+    } catch {
+      // invoice can be printed later from the orders list
+    }
+
+    if (fromCheckout) {
+      setSelectedTableId(null);
+      if (orderType === "dine_in") setTableNo("");
+      if (initialTableNo) router.push("/orders");
     }
   }
 
@@ -1722,6 +1823,8 @@ export function OrderScreenLive({
     const serviceCharge = editingPricingBase.serviceCharge;
     const discount = editingPricingBase.discount;
     const grandTotal = Math.max(0, subtotal + tax + serviceCharge - discount);
+    const settleInsteadOfEdit =
+      editingPaymentStatus === "paid" && editingPaymentStatusOriginal !== "paid" && grandTotal > 0;
 
     try {
       const res = await fetch(`/api/orders/${orderId}`, {
@@ -1730,8 +1833,9 @@ export function OrderScreenLive({
         body: JSON.stringify({
           tableNo: editingTableNo,
           type: editingOrderType,
-          status: editingStatus,
-          paymentStatus: editingPaymentStatus,
+          status: settleInsteadOfEdit ? undefined : editingStatus,
+          // Marking an unpaid bill "Paid" doesn't record money here — the Settle window does.
+          paymentStatus: settleInsteadOfEdit ? undefined : editingPaymentStatus,
           customer: {
             name: editingCustomerName,
             phone: editingCustomerPhone
@@ -1760,9 +1864,8 @@ export function OrderScreenLive({
       });
       if (!res.ok) throw new Error("Update failed");
 
-      // Payment method lives on the Payment record (that's what reports aggregate),
-      // so a "Paid" edit must create it or correct the existing one.
-      if (editingPaymentStatus === "paid" && grandTotal > 0) {
+      // Correct the method on an already-paid bill's legacy payment row (never creates money).
+      if (!settleInsteadOfEdit && editingPaymentStatus === "paid" && editingPaymentMethod && grandTotal > 0) {
         try {
           const payRes = await fetch(`/api/payments?orderId=${orderId}`, { cache: "no-store" });
           const payJson = await payRes.json().catch(() => ({}));
@@ -1770,25 +1873,11 @@ export function OrderScreenLive({
             | { id: string; method?: string; amount?: number }
             | undefined;
 
-          if (existing) {
-            if (existing.method !== editingPaymentMethod) {
-              await fetch(`/api/payments/${existing.id}`, {
-                method: "PATCH",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ method: editingPaymentMethod })
-              });
-            }
-          } else {
-            await fetch("/api/payments", {
-              method: "POST",
+          if (existing && existing.method !== editingPaymentMethod && existing.method !== "paytm_edc") {
+            await fetch(`/api/payments/${existing.id}`, {
+              method: "PATCH",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                orderId,
-                amount: grandTotal,
-                method: editingPaymentMethod,
-                status: "completed",
-                reference: `POS-${Date.now()}`
-              })
+              body: JSON.stringify({ method: editingPaymentMethod })
             });
           }
         } catch {
@@ -1796,7 +1885,14 @@ export function OrderScreenLive({
         }
       }
 
-      toast.success("Order updated", { durationMs: 2200 });
+      toast.success("Order updated", {
+        message: settleInsteadOfEdit ? "Now take the payment" : undefined,
+        durationMs: 2200
+      });
+      if (settleInsteadOfEdit) {
+        setSettleFromCheckout(false);
+        setSettleOrderId(orderId);
+      }
     } catch (err: any) {
       toast.error("Couldn’t update order", { message: err?.message || "Try again", durationMs: 3400 });
     }
@@ -1806,7 +1902,7 @@ export function OrderScreenLive({
     setEditingOrderType("dine_in");
     setEditingStatus("draft");
     setEditingPaymentStatus("unpaid");
-    setEditingPaymentMethod("cash");
+    setEditingPaymentMethod("");
     setEditingWaiterId("");
     setEditingWaiterName("");
     setEditingCustomerName("");
@@ -1861,6 +1957,7 @@ export function OrderScreenLive({
     setEditingOrderType((order.type as "dine_in" | "takeaway") ?? "dine_in");
     setEditingStatus(order.status);
     setEditingPaymentStatus(order.paymentStatus);
+    setEditingPaymentStatusOriginal(order.paymentStatus);
     setEditingCustomerName(order.customer?.name ?? "");
     setEditingCustomerPhone(order.customer?.phone ?? "");
     const orderWaiter = order as unknown as { waiterId?: string; waiterName?: string };
@@ -1871,9 +1968,9 @@ export function OrderScreenLive({
       const payRes = await fetch(`/api/payments?orderId=${order.id}`, { cache: "no-store" });
       const payJson = await payRes.json().catch(() => ({}));
       const existing = (payJson?.data?.payments ?? [])[0] as { method?: string } | undefined;
-      setEditingPaymentMethod(existing?.method ?? "cash");
+      setEditingPaymentMethod(existing?.method ?? "");
     } catch {
-      setEditingPaymentMethod("cash");
+      setEditingPaymentMethod("");
     }
     try {
       const res = await fetch(`/api/orders/${order.id}`, { cache: "no-store" });
@@ -1885,6 +1982,7 @@ export function OrderScreenLive({
       setEditingOrderType((fresh.type as "dine_in" | "takeaway") ?? "dine_in");
       setEditingStatus(fresh.status);
       setEditingPaymentStatus(fresh.paymentStatus);
+      setEditingPaymentStatusOriginal(fresh.paymentStatus);
       setEditingCustomerName(fresh.customer?.name ?? "");
       setEditingCustomerPhone(fresh.customer?.phone ?? "");
       const freshWaiter = fresh as unknown as { waiterId?: string; waiterName?: string };
@@ -2065,6 +2163,18 @@ export function OrderScreenLive({
                         >
                           Edit
                         </button>
+                        {order.status !== "cancelled" && order.paymentStatus !== "paid" ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSettleFromCheckout(false);
+                              setSettleOrderId(order.id);
+                            }}
+                            className="cursor-pointer rounded-lg bg-text-primary px-2.5 py-1.5 text-xs font-semibold text-white transition hover:opacity-90"
+                          >
+                            {(order.pendingPaise ?? 0) > 0 ? "Paytm pending" : "Settle"}
+                          </button>
+                        ) : null}
                         {order.status !== "cancelled" ? (
                           <button
                             type="button"
@@ -2434,15 +2544,19 @@ export function OrderScreenLive({
                 </select>
                 {checkoutPaymentStatus === "paid" ? (
                   <select
-                    className="h-11 rounded-2xl border border-border-subtle bg-white px-4 text-sm text-text-primary outline-none"
+                    className={[
+                      "h-11 rounded-2xl border bg-white px-4 text-sm outline-none",
+                      paymentMethod ? "border-border-subtle text-text-primary" : "border-amber-300 text-text-muted"
+                    ].join(" ")}
                     value={paymentMethod}
-                    onChange={(event) => setPaymentMethod(event.target.value)}
+                    onChange={(event) => setPaymentMethod(event.target.value as "" | "counter" | "room")}
+                    aria-label="How the customer pays"
                   >
-                    <option value="cash">Cash</option>
-                    <option value="card">Card</option>
-                    <option value="upi">UPI</option>
-                    <option value="wallet">Wallet</option>
-                    <option value="room">Room</option>
+                    <option value="" disabled>
+                      Choose how to pay…
+                    </option>
+                    <option value="counter">Cash / Paytm EDC / Split</option>
+                    <option value="room">Charge to room</option>
                   </select>
                 ) : null}
                 {checkoutPaymentStatus === "paid" && paymentMethod === "room" ? (
@@ -2775,6 +2889,17 @@ export function OrderScreenLive({
                     {kotLoading ? "Sending…" : `Send KOT · ${runningOrder.orderNumber}`}
                   </Button>
                   <Button
+                    className="h-11 w-full rounded-2xl"
+                    disabled={checkoutProcessing || items.length > 0}
+                    title={items.length > 0 ? "Add or clear the cart items first" : undefined}
+                    onClick={() => {
+                      setSettleFromCheckout(true);
+                      setSettleOrderId(runningOrder.id);
+                    }}
+                  >
+                    Settle bill · {formatCurrency(runningOrder.pricing?.grandTotal ?? 0)}
+                  </Button>
+                  <Button
                     variant="secondary"
                     className="h-11 w-full rounded-2xl"
                     disabled={checkoutProcessing}
@@ -2817,7 +2942,13 @@ export function OrderScreenLive({
 
               <Button
                 className="h-12 w-full rounded-2xl bg-accent-primary hover:bg-accent-primary-hover"
-                disabled={checkoutProcessing || printBillLoading || isPending || items.length === 0}
+                disabled={
+                  checkoutProcessing ||
+                  printBillLoading ||
+                  isPending ||
+                  items.length === 0 ||
+                  (checkoutPaymentStatus === "paid" && !runningOrder && !paymentMethod && !staffMeal && cartPayable > 0)
+                }
                 aria-busy={checkoutProcessing}
                 onClick={placeOrderAndPayment}
               >
@@ -2827,7 +2958,7 @@ export function OrderScreenLive({
                     {checkoutPaymentStatus === "paid" ? "Processing…" : "Saving…"}
                   </span>
                 ) : checkoutPaymentStatus === "paid" ? (
-                  "Charge & print bill"
+                  paymentMethod === "room" ? "Charge to room & print" : paymentMethod === "counter" ? "Place order & take payment" : "Charge & print bill"
                 ) : runningOrder ? (
                   `Add to ${runningOrder.orderNumber}`
                 ) : (
@@ -2841,6 +2972,38 @@ export function OrderScreenLive({
       </div>
 
                     </div>
+
+      {/* Paytm payments still waiting (e.g. after a page reload) */}
+      {(() => {
+        const waiting = liveOrders.filter((order) => (order.pendingPaise ?? 0) > 0 && order.paymentStatus !== "paid");
+        if (!waiting.length || settleOrderId) return null;
+        return (
+          <div className="fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 shadow-lg">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            Paytm payment pending on {waiting[0].orderNumber}
+            <button
+              type="button"
+              className="cursor-pointer rounded-lg bg-amber-900 px-3 py-1.5 text-xs font-semibold text-white"
+              onClick={() => {
+                setSettleFromCheckout(false);
+                setSettleOrderId(waiting[0].id);
+              }}
+            >
+              Open
+            </button>
+          </div>
+        );
+      })()}
+
+      <PaymentDialog
+        orderId={settleOrderId}
+        open={settleOrderId !== null}
+        onClose={() => {
+          setSettleOrderId(null);
+          void refreshLiveOrders();
+        }}
+        onSettled={(summary) => void handleSettled(summary)}
+      />
 
       {/* Edit order modal */}
       <Modal
@@ -3000,13 +3163,16 @@ export function OrderScreenLive({
               disabled={editingPaymentStatus !== "paid"}
               onChange={(e) => setEditingPaymentMethod(e.target.value)}
             >
+              <option value="">—</option>
               <option value="cash">Cash</option>
               <option value="upi">UPI</option>
               <option value="card">Card</option>
               <option value="wallet">Wallet</option>
             </select>
-            {editingPaymentStatus !== "paid" ? (
-              <p className="mt-1 text-xs text-text-muted">Set payment status to Paid to record the method.</p>
+            {editingPaymentStatus === "paid" && editingPaymentStatusOriginal !== "paid" ? (
+              <p className="mt-1 text-xs text-text-muted">Saving opens the Settle window to take the payment (Cash / Paytm EDC / Split).</p>
+            ) : editingPaymentStatus !== "paid" ? (
+              <p className="mt-1 text-xs text-text-muted">Only for correcting the method on an already-paid bill.</p>
             ) : null}
           </div>
           <div>

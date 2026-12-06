@@ -1,5 +1,6 @@
 "use client";
 
+import { paymentMethodLabel } from "@/lib/pos/payment-labels";
 import { useMemo, useState } from "react";
 import { CreditCard, Search, Wallet } from "lucide-react";
 
@@ -134,7 +135,7 @@ export function PaymentsPageClient({ payments, orders }: { payments: Payment[]; 
           <Card key={method}>
             <CardHeader className="flex flex-row items-start justify-between space-y-0">
               <div>
-                <p className="label-text capitalize">{method} today</p>
+                <p className="label-text">{paymentMethodLabel(method)} today</p>
                 <CardTitle className="mt-3 text-2xl tracking-tight">{formatCurrency(amount)}</CardTitle>
               </div>
               <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-bg-surface text-text-secondary">
@@ -182,7 +183,7 @@ export function PaymentsPageClient({ payments, orders }: { payments: Payment[]; 
               >
                 <option value="all">All methods</option>
                 {allMethods.map((m) => (
-                  <option key={m} value={m} className="capitalize">{m}</option>
+                  <option key={m} value={m}>{paymentMethodLabel(m)}</option>
                 ))}
               </select>
             </div>
@@ -230,7 +231,7 @@ export function PaymentsPageClient({ payments, orders }: { payments: Payment[]; 
                           </span>
                         </div>
                       </TableCell>
-                      <TableCell className="capitalize">{payment.method}</TableCell>
+                      <TableCell>{paymentMethodLabel(payment.method)}</TableCell>
                       <TableCell className="text-right font-medium text-text-primary">
                         {formatCurrency(payment.amount)}
                       </TableCell>

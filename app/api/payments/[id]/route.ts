@@ -33,7 +33,8 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
       if (typeof payload.reference === "string") update.reference = payload.reference;
 
       const payment = await Payment.findOneAndUpdate(
-        { _id: id, restaurantId: session.restaurantId },
+        // Paytm EDC rows are owned by the EDC flow (amount/method come from the machine).
+        { _id: id, restaurantId: session.restaurantId, method: { $ne: "paytm_edc" } },
         { $set: update },
         { new: true }
       ).lean();

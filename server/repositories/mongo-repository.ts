@@ -732,6 +732,7 @@ export async function createPayment(input: {
     restaurantId: toId(input.restaurantId),
     orderId: toId(input.orderId),
     amount: input.amount,
+    amountPaise: Math.round((Number(input.amount) || 0) * 100),
     method: input.method,
     status: input.status,
     reference: input.reference,
@@ -755,6 +756,11 @@ export async function createPayment(input: {
     const totalPaid = completedPayments.reduce((sum, item) => sum + item.amount, 0);
     const grandTotal = order.pricing?.grandTotal ?? 0;
     order.paymentStatus = derivePaymentStatus(totalPaid, grandTotal);
+    // Keep the POS paise ledger in step with legacy (card/upi/wallet) payments.
+    order.paidAmountPaise = completedPayments.reduce(
+      (sum, item) => sum + Number(item.amountPaise ?? Math.round(item.amount * 100)),
+      0
+    );
 
     if (order.paymentStatus === "paid") {
       order.paidAt = new Date(input.paidAt);
