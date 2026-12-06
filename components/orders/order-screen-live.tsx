@@ -1465,6 +1465,14 @@ export function OrderScreenLive({
       return;
     }
 
+    // Charge-to-room: pick the room BEFORE anything is created. Checking it afterwards
+    // left an unpaid order + a fired KOT behind, and a retry made a duplicate order.
+    const chargingToRoom = checkoutPaymentStatus === "paid" && paymentMethod === "room" && !staffMeal;
+    if (chargingToRoom && !inhouseRooms.some((room) => room.roomId === roomChargeId)) {
+      toast.error("Select an in-house room to charge this bill to", { durationMs: 2800 });
+      return;
+    }
+
     setCheckoutProcessing(true);
     try {
       const orderResponse = await fetch("/api/orders", {
@@ -1563,16 +1571,25 @@ export function OrderScreenLive({
           });
           if (!chargeRes.ok) {
             const payload = await chargeRes.json().catch(() => ({} as any));
-            throw new Error(payload?.error || "Could not charge to room");
+            // The order already exists (and the kitchen has it) — don't let a retry duplicate it.
+            throw new Error(
+              `${payload?.error || "Could not charge to room"}. Order ${orderPayload.data.orderNumber ?? ""} was saved as unpaid — settle it from the orders list.`
+            );
           }
 
           // Settled to the guest folio (no Payment row) — mark the order closed so it can't be
           // billed a second time. Revenue is reported from the hotel folio, not from POS.
-          await fetch(`/api/orders/${orderPayload.data.id}`, {
+          const closeRes = await fetch(`/api/orders/${orderPayload.data.id}`, {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ status: "completed", paymentStatus: "paid" })
-          }).catch(() => undefined);
+          }).catch(() => null);
+          if (!closeRes?.ok) {
+            toast.error("Charged to the room, but the order is still open", {
+              message: "Don't collect payment for it again — mark it paid from Edit order.",
+              durationMs: 5000
+            });
+          }
 
           setRoomChargeId("");
           setRoomChargeNumber("");
