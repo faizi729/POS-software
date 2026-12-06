@@ -35,6 +35,7 @@ type OrderInput = {
     quantity: number;
     notes?: string;
     lineTotal: number;
+    isComplimentary?: boolean;
   }>;
   pricing: {
     subtotal: number;
@@ -43,9 +44,22 @@ type OrderInput = {
     discount: number;
     grandTotal: number;
   };
+  complimentaryTotal?: number;
+  ncReason?: string;
+  discountPercent?: number;
+  discountReason?: string;
   paymentStatus: string;
   createdBy: string;
 };
+
+/** Value of NC lines (menu price × qty) — reported, never billed. */
+function complimentaryValueOf(items: Array<{ priceSnapshot: number; quantity: number; isComplimentary?: boolean }>) {
+  const total = items.reduce(
+    (sum, item) => sum + (item.isComplimentary ? Math.max(0, item.priceSnapshot) * Math.max(0, item.quantity) : 0),
+    0
+  );
+  return Math.round(total * 100) / 100;
+}
 
 type MenuItemInput = {
   restaurantId: string;
@@ -164,9 +178,14 @@ function serializeOrder(order: any) {
       priceSnapshot: item.priceSnapshot,
       quantity: item.quantity,
       notes: item.notes,
-      lineTotal: item.lineTotal
+      lineTotal: item.lineTotal,
+      isComplimentary: Boolean(item.isComplimentary)
     })),
     pricing: order.pricing,
+    complimentaryTotal: order.complimentaryTotal ?? 0,
+    ncReason: order.ncReason ?? "",
+    discountPercent: order.discountPercent ?? 0,
+    discountReason: order.discountReason ?? "",
     paymentStatus: order.paymentStatus,
     createdBy: order.createdBy.toString(),
     paidAt: order.paidAt?.toISOString(),
@@ -508,9 +527,15 @@ export async function createOrder(input: OrderInput) {
       priceSnapshot: item.priceSnapshot,
       quantity: item.quantity,
       notes: item.notes,
-      lineTotal: item.lineTotal
+      lineTotal: item.isComplimentary ? 0 : item.lineTotal,
+      isComplimentary: Boolean(item.isComplimentary),
+      compedBy: item.isComplimentary ? toId(input.createdBy) : undefined
     })),
     pricing: input.pricing,
+    complimentaryTotal: input.complimentaryTotal ?? complimentaryValueOf(input.items),
+    ncReason: input.ncReason || undefined,
+    discountPercent: input.discountPercent ?? 0,
+    discountReason: input.discountReason || undefined,
     paymentStatus: input.paymentStatus,
     createdBy: toId(input.createdBy)
   });
@@ -537,8 +562,20 @@ export async function updateOrder(
   id: string,
   restaurantId: string,
   input: Partial<
-    Pick<OrderInput, "status" | "paymentStatus" | "tableNo" | "type" | "customer" | "items" | "pricing">
-  > & { waiterId?: string | null; waiterName?: string }
+    Pick<
+      OrderInput,
+      | "status"
+      | "paymentStatus"
+      | "tableNo"
+      | "type"
+      | "customer"
+      | "items"
+      | "pricing"
+      | "ncReason"
+      | "discountPercent"
+      | "discountReason"
+    >
+  > & { waiterId?: string | null; waiterName?: string; actorId?: string }
 ) {
   await connectToDatabase();
 
@@ -590,12 +627,27 @@ export async function updateOrder(
       priceSnapshot: item.priceSnapshot,
       quantity: item.quantity,
       notes: item.notes,
-      lineTotal: item.lineTotal
+      lineTotal: item.isComplimentary ? 0 : item.lineTotal,
+      isComplimentary: Boolean(item.isComplimentary),
+      compedBy: item.isComplimentary && input.actorId ? toId(input.actorId) : undefined
     })) as any;
+    order.complimentaryTotal = complimentaryValueOf(input.items);
   }
 
   if (input.pricing) {
     order.pricing = input.pricing as any;
+  }
+
+  if (typeof input.ncReason !== "undefined") {
+    order.ncReason = input.ncReason || undefined;
+  }
+
+  if (typeof input.discountPercent !== "undefined") {
+    order.discountPercent = input.discountPercent;
+  }
+
+  if (typeof input.discountReason !== "undefined") {
+    order.discountReason = input.discountReason || undefined;
   }
 
   if (typeof input.waiterId !== "undefined") {

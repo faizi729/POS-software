@@ -4,6 +4,7 @@ import { fail, ok, handleRouteError } from "@/lib/api/response";
 import { withAuth } from "@/lib/auth/with-auth";
 import { connectToDatabase } from "@/lib/db/connect";
 import { orderSchema } from "@/lib/validators/order";
+import { priceBill } from "@/lib/pos/pricing";
 import { Order, Restaurant, Table, Waiter } from "@/models";
 import { createOrder, getRestaurantBundle } from "@/server/repositories/mongo-repository";
 import { generateOrderNumber } from "@/server/services/order-number";
@@ -34,6 +35,10 @@ export async function GET(request: NextRequest) {
         customer: 1,
         items: 1,
         pricing: 1,
+        complimentaryTotal: 1,
+        ncReason: 1,
+        discountPercent: 1,
+        discountReason: 1,
         paymentStatus: 1,
         createdAt: 1,
         updatedAt: 1
@@ -59,9 +64,14 @@ export async function GET(request: NextRequest) {
         priceSnapshot: it.priceSnapshot,
         quantity: it.quantity,
         notes: it.notes ?? "",
-        lineTotal: it.lineTotal
+        lineTotal: it.lineTotal,
+        isComplimentary: Boolean(it.isComplimentary)
       })),
       pricing: order.pricing,
+      complimentaryTotal: order.complimentaryTotal ?? 0,
+      ncReason: order.ncReason ?? "",
+      discountPercent: order.discountPercent ?? 0,
+      discountReason: order.discountReason ?? "",
       createdAt: order.createdAt?.toISOString?.() ?? undefined,
       updatedAt: order.updatedAt?.toISOString?.() ?? undefined
     }));
@@ -77,7 +87,9 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
 
     await connectToDatabase();
-    const restaurant = await Restaurant.findOne({ _id: session.restaurantId }).select("settings.orderPrefix").lean();
+    const restaurant = await Restaurant.findOne({ _id: session.restaurantId })
+      .select("settings.orderPrefix settings.taxMode settings.gstEnabled settings.gstRatePercent")
+      .lean();
     const prefix = restaurant?.settings?.orderPrefix || "POS";
 
     const tokenNumber = await generateDailyToken(session.restaurantId);
@@ -88,6 +100,30 @@ export async function POST(request: NextRequest) {
       orderNumber: generateOrderNumber(prefix),
       createdBy: session.userId
     });
+
+    // NC (no charge) is a manager call — a cashier can't give food away.
+    const hasNc = payload.items.some((item) => item.isComplimentary);
+    if (hasNc && session.role !== "owner" && session.role !== "manager") {
+      return fail("Only a manager can mark items NC (no charge)", 403);
+    }
+
+    // The server prices the bill (NC lines at 0, discount capped at the payable total)
+    // so a client can never save a total that doesn't add up.
+    const settings = (restaurant?.settings ?? {}) as Record<string, any>;
+    const priced = priceBill(
+      payload.items,
+      {
+        taxMode: settings.taxMode ?? "exclusive",
+        gstEnabled: Boolean(settings.gstEnabled),
+        gstRatePercent: Number(settings.gstRatePercent ?? 0)
+      },
+      { percent: payload.discountPercent, amount: payload.pricing.discount }
+    );
+    const { complimentaryTotal, ...pricing } = priced;
+    const items = payload.items.map((item) => ({
+      ...item,
+      lineTotal: item.isComplimentary ? 0 : Math.round(item.priceSnapshot * item.quantity * 100) / 100
+    }));
 
     const waiter = payload.waiterId
       ? await Waiter.findOne({
@@ -100,7 +136,17 @@ export async function POST(request: NextRequest) {
       : null;
     if (payload.waiterId && !waiter) return fail("Waiter not found", 404);
 
-    const order = await createOrder({ ...payload, waiterName: waiter?.name, tokenNumber });
+    const order = await createOrder({
+      ...payload,
+      items,
+      pricing,
+      complimentaryTotal,
+      ncReason: hasNc ? payload.ncReason : undefined,
+      discountPercent: pricing.discount > 0 ? payload.discountPercent ?? 0 : 0,
+      discountReason: pricing.discount > 0 ? payload.discountReason : undefined,
+      waiterName: waiter?.name,
+      tokenNumber
+    });
 
     // The server owns the floor: any order with a table occupies that table right here,
     // so it can't depend on a client-side PATCH that a stale bundle might skip.

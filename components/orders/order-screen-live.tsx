@@ -93,6 +93,8 @@ type RecentOrder = {
     quantity: number;
     notes?: string;
     lineTotal: number;
+    /** NC (no charge) line — billed at 0. */
+    isComplimentary?: boolean;
   }>;
   pricing?: {
     subtotal: number;
@@ -101,8 +103,15 @@ type RecentOrder = {
     discount: number;
     grandTotal: number;
   };
+  /** Menu value of NC lines (not billed). */
+  complimentaryTotal?: number;
+  ncReason?: string;
+  discountPercent?: number;
+  discountReason?: string;
   createdAt?: string;
 };
+
+const round2 = (value: number) => Math.round((Number(value) || 0) * 100) / 100;
 
 const BASE_VARIANT_SENTINEL = "__base__";
 
@@ -144,11 +153,14 @@ function buildBillHtml(params: {
   subtotal: number;
   tax: number;
   total: number;
+  discount?: number;
+  /** Whole cart is NC (no charge). */
+  nc?: boolean;
 }) {
   const now = new Date();
   const rows = params.items
     .map((item) => {
-      const lineTotal = item.price * item.quantity;
+      const lineTotal = params.nc ? 0 : item.price * item.quantity;
       return `
         <tr>
           <td class="name">
@@ -157,7 +169,7 @@ function buildBillHtml(params: {
           </td>
           <td class="qty">${item.quantity}</td>
           <td class="price">${item.price.toFixed(2)}</td>
-          <td class="total">${lineTotal.toFixed(2)}</td>
+          <td class="total">${params.nc ? "NC" : lineTotal.toFixed(2)}</td>
         </tr>
       `;
     })
@@ -221,6 +233,7 @@ function buildBillHtml(params: {
       <div class="totals">
         <div class="row"><span>Subtotal</span><span>${params.subtotal.toFixed(2)}</span></div>
         <div class="row"><span>Tax</span><span>${params.tax.toFixed(2)}</span></div>
+        ${params.discount && params.discount > 0 ? `<div class="row"><span>Discount</span><span>-${params.discount.toFixed(2)}</span></div>` : ""}
         <div class="divider"></div>
         <div class="row grand"><span>Total</span><span>${params.total.toFixed(2)}</span></div>
       </div>
@@ -256,7 +269,7 @@ function buildInvoiceHtml(params: {
           </td>
           <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:center;">${item.quantity}</td>
           <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right;">₹${item.priceSnapshot.toFixed(2)}</td>
-          <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right;">₹${item.lineTotal.toFixed(2)}</td>
+          <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right;">${item.isComplimentary ? "NC" : `₹${item.lineTotal.toFixed(2)}`}</td>
         </tr>`;
     })
     .join("");
@@ -357,7 +370,8 @@ function buildInvoiceHtml(params: {
         <div class="row"><span>Subtotal</span><span>₹${pricing.subtotal.toFixed(2)}</span></div>
         ${pricing.tax > 0 ? `<div class="row"><span>Tax (GST)</span><span>₹${pricing.tax.toFixed(2)}</span></div>` : ""}
         ${pricing.serviceCharge > 0 ? `<div class="row"><span>Service Charge</span><span>₹${pricing.serviceCharge.toFixed(2)}</span></div>` : ""}
-        ${pricing.discount > 0 ? `<div class="row"><span>Discount</span><span>-₹${pricing.discount.toFixed(2)}</span></div>` : ""}
+        ${pricing.discount > 0 ? `<div class="row"><span>Discount${order.discountPercent ? ` (${order.discountPercent}%)` : ""}</span><span>-₹${pricing.discount.toFixed(2)}</span></div>` : ""}
+        ${(order.complimentaryTotal ?? 0) > 0 ? `<div class="row" style="color:#777"><span>NC items (not charged)${order.ncReason ? ` · ${escapeHtml(order.ncReason)}` : ""}</span><span>₹${(order.complimentaryTotal ?? 0).toFixed(2)}</span></div>` : ""}
         <div class="row grand"><span>Grand Total</span><span>₹${pricing.grandTotal.toFixed(2)}</span></div>
       </div>
     </div>
@@ -433,7 +447,7 @@ function renderClonedReceiptHtml(params: {
                   <td style="text-align:${columns[0].align}">${escapeHtml(it.nameSnapshot)}</td>
                   <td style="text-align:${columns[1].align}">${it.quantity}</td>
                   <td style="text-align:${columns[2].align}">₹${it.priceSnapshot.toFixed(2)}</td>
-                  <td style="text-align:${columns[3].align}">₹${it.lineTotal.toFixed(2)}</td>
+                  <td style="text-align:${columns[3].align}">${it.isComplimentary ? "NC" : `₹${it.lineTotal.toFixed(2)}`}</td>
                 </tr>`
               )
               .join("")}
@@ -512,7 +526,8 @@ function renderClonedReceiptHtml(params: {
         <div class="row"><span>Subtotal</span><span>₹${pricing.subtotal.toFixed(2)}</span></div>
         ${pricing.tax > 0 ? `<div class="row"><span>Tax (GST)</span><span>₹${pricing.tax.toFixed(2)}</span></div>` : ""}
         ${pricing.serviceCharge > 0 ? `<div class="row"><span>Service Charge</span><span>₹${pricing.serviceCharge.toFixed(2)}</span></div>` : ""}
-        ${pricing.discount > 0 ? `<div class="row"><span>Discount</span><span>-₹${pricing.discount.toFixed(2)}</span></div>` : ""}
+        ${pricing.discount > 0 ? `<div class="row"><span>Discount${order.discountPercent ? ` (${order.discountPercent}%)` : ""}</span><span>-₹${pricing.discount.toFixed(2)}</span></div>` : ""}
+        ${(order.complimentaryTotal ?? 0) > 0 ? `<div class="row"><span>NC (not charged)</span><span>₹${(order.complimentaryTotal ?? 0).toFixed(2)}</span></div>` : ""}
         <div class="row"><span>Total</span><span>₹${pricing.grandTotal.toFixed(2)}</span></div>
       </div>`;
 
@@ -789,8 +804,12 @@ export function OrderScreenLive({
       quantity: number;
       notes?: string;
       lineTotal: number;
+      isComplimentary?: boolean;
     }>
   >([]);
+  /** Percent discount loaded with the order (kept unless the amount is edited). */
+  const [editingDiscountPercent, setEditingDiscountPercent] = useState(0);
+  const [editingDiscountOriginal, setEditingDiscountOriginal] = useState(0);
   const [editingPricingBase, setEditingPricingBase] = useState({
     tax: 0,
     serviceCharge: 0,
@@ -820,7 +839,13 @@ export function OrderScreenLive({
     }
   }
   const [cartPulse, setCartPulse] = useState(0);
+  /** NC (no charge): every line in this cart is billed at 0 and reported as NC. */
   const [staffMeal, setStaffMeal] = useState(false);
+  const [ncReason, setNcReason] = useState("");
+  const [discountMode, setDiscountMode] = useState<"flat" | "percent">("flat");
+  const [discountValue, setDiscountValue] = useState("");
+  const [discountReason, setDiscountReason] = useState("");
+  const [discountApplying, setDiscountApplying] = useState(false);
   const [kotLoading, setKotLoading] = useState(false);
   const [waiters, setWaiters] = useState<Array<{ id: string; name: string }>>([]);
   const [waiterId, setWaiterId] = useState("");
@@ -1160,15 +1185,18 @@ export function OrderScreenLive({
             priceSnapshot: item.price,
             quantity: item.quantity,
             notes: item.notes,
-            lineTotal: item.price * item.quantity
+            lineTotal: staffMeal ? 0 : item.price * item.quantity,
+            isComplimentary: staffMeal
           })),
           pricing: {
-            subtotal,
-            tax,
+            subtotal: cartSubtotal,
+            tax: cartTax,
             serviceCharge: 0,
-            discount: 0,
-            grandTotal: total
+            discount: cartDiscount,
+            grandTotal: cartPayable
           },
+          complimentaryTotal: cartNcValue,
+          discountPercent: discountMode === "percent" && cartDiscount > 0 ? discountInput : 0,
           createdAt: new Date().toISOString()
         };
         html = renderClonedReceiptHtml({
@@ -1191,9 +1219,11 @@ export function OrderScreenLive({
             price: item.price,
             notes: item.notes
           })),
-          subtotal,
-          tax,
-          total
+          subtotal: cartSubtotal,
+          tax: cartTax,
+          total: cartPayable,
+          discount: cartDiscount,
+          nc: staffMeal
         });
       }
     } catch {
@@ -1206,9 +1236,11 @@ export function OrderScreenLive({
           price: item.price,
           notes: item.notes
         })),
-        subtotal,
-        tax,
-        total
+        subtotal: cartSubtotal,
+        tax: cartTax,
+        total: cartPayable,
+        discount: cartDiscount,
+        nc: staffMeal
       });
     }
 
@@ -1276,6 +1308,69 @@ export function OrderScreenLive({
     if (runningOrder) setCheckoutPaymentStatus("unpaid");
   }, [runningOrder?.id]);
 
+  /*
+   * Cart bill: NC zeroes the whole cart; the discount belongs to a NEW order here
+   * (a running bill gets its discount through "Apply to bill"). The server re-prices
+   * with the same rules, so these numbers are what gets saved.
+   */
+  const discountInput = Math.max(0, Number(discountValue) || 0);
+  const cartNcValue = staffMeal ? subtotal : 0;
+  const cartSubtotal = staffMeal ? 0 : subtotal;
+  const cartTax = staffMeal ? 0 : tax;
+  const cartBase = staffMeal ? 0 : total;
+  const cartDiscount =
+    runningOrder || staffMeal
+      ? 0
+      : round2(
+          Math.min(
+            discountMode === "percent" ? (cartSubtotal * Math.min(100, discountInput)) / 100 : discountInput,
+            cartBase
+          )
+        );
+  const cartPayable = round2(Math.max(0, cartBase - cartDiscount));
+
+  function clearBillAdjustments() {
+    setStaffMeal(false);
+    setNcReason("");
+    setDiscountValue("");
+    setDiscountReason("");
+  }
+
+  /** Sets (or clears, with 0) the discount on the running bill — the server reprices it. */
+  async function applyDiscountToBill(orderId: string) {
+    if (discountMode === "percent" && discountInput > 100) {
+      toast.error("Discount can't be more than 100%", { durationMs: 2600 });
+      return;
+    }
+    setDiscountApplying(true);
+    try {
+      const res = await fetch(`/api/orders/${orderId}/discount`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: discountMode,
+          value: discountInput,
+          reason: discountReason.trim() || undefined
+        })
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(payload?.error || "Could not apply the discount");
+      toast.success(discountInput > 0 ? "Discount applied to the bill" : "Discount removed", {
+        message: `Bill total ${formatCurrency(payload?.data?.pricing?.grandTotal ?? 0)}`,
+        durationMs: 2600
+      });
+      setDiscountValue("");
+      setDiscountReason("");
+      const refreshed = await fetch("/api/orders", { cache: "no-store" });
+      const json = await refreshed.json().catch(() => ({}));
+      if (json?.data?.orders) setLiveOrders(json.data.orders as RecentOrder[]);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not apply the discount", { durationMs: 3000 });
+    } finally {
+      setDiscountApplying(false);
+    }
+  }
+
   /** Prints the KOT for lines the kitchen has not received yet. */
   async function sendKot(orderId: string) {
     setKotLoading(true);
@@ -1338,7 +1433,8 @@ export function OrderScreenLive({
               quantity: item.quantity,
               notes: item.notes,
               isComplimentary: staffMeal
-            }))
+            })),
+            ncReason: staffMeal ? ncReason.trim() || undefined : undefined
           })
         });
         const payload = await res.json().catch(() => ({}));
@@ -1348,13 +1444,13 @@ export function OrderScreenLive({
 
         toast.success(
           staffMeal
-            ? `Staff meal added to ${runningOrder.orderNumber}`
+            ? `NC items added to ${runningOrder.orderNumber}`
             : `Added to ${runningOrder.orderNumber}`,
           { durationMs: 2600 }
         );
 
         reset();
-        setStaffMeal(false);
+        clearBillAdjustments();
 
         const refreshed = await fetch("/api/orders", { cache: "no-store" });
         const json = await refreshed.json().catch(() => ({}));
@@ -1390,15 +1486,19 @@ export function OrderScreenLive({
             priceSnapshot: item.price,
             quantity: item.quantity,
             notes: item.notes,
-            lineTotal: item.price * item.quantity
+            lineTotal: staffMeal ? 0 : item.price * item.quantity,
+            isComplimentary: staffMeal
           })),
           pricing: {
-            subtotal,
-            tax,
+            subtotal: cartSubtotal,
+            tax: cartTax,
             serviceCharge: 0,
-            discount: 0,
-            grandTotal: total
+            discount: cartDiscount,
+            grandTotal: cartPayable
           },
+          ncReason: staffMeal ? ncReason.trim() || undefined : undefined,
+          discountPercent: discountMode === "percent" && cartDiscount > 0 ? Math.min(100, discountInput) : 0,
+          discountReason: cartDiscount > 0 ? discountReason.trim() || undefined : undefined,
           paymentStatus: checkoutPaymentStatus
         })
       });
@@ -1408,7 +1508,11 @@ export function OrderScreenLive({
         throw new Error(payload?.error || "Failed to create order");
       }
 
-      const orderPayload = (await orderResponse.json()) as { data: { id: string; orderNumber?: string } };
+      const orderPayload = (await orderResponse.json()) as {
+        data: { id: string; orderNumber?: string; pricing?: { grandTotal?: number } };
+      };
+      // What the server actually billed (NC lines at 0, discount applied).
+      const billTotal = round2(Number(orderPayload.data.pricing?.grandTotal ?? cartPayable));
 
       // By default, immediately submit the order to "placed"
       const submitRes = await fetch(`/api/orders/${orderPayload.data.id}/submit`, { method: "POST" });
@@ -1436,7 +1540,14 @@ export function OrderScreenLive({
       }
 
       if (checkoutPaymentStatus === "paid") {
-        if (paymentMethod === "room") {
+        if (billTotal <= 0) {
+          // Fully NC / 100% discount: nothing to collect — close the bill without a payment.
+          await fetch(`/api/orders/${orderPayload.data.id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ status: "completed", paymentStatus: "paid" })
+          }).catch(() => undefined);
+        } else if (paymentMethod === "room") {
           const selectedRoom = inhouseRooms.find((room) => room.roomId === roomChargeId);
           if (!selectedRoom) throw new Error("Select an in-house room to charge this bill to");
 
@@ -1445,7 +1556,7 @@ export function OrderScreenLive({
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               roomId: roomChargeId,
-              amount: total,
+              amount: billTotal,
               description: `${orderPayload.data.orderNumber ?? "POS"} · Room ${selectedRoom.number}`,
               orderId: orderPayload.data.id
             })
@@ -1470,7 +1581,7 @@ export function OrderScreenLive({
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              amount: total,
+              amount: billTotal,
               method: paymentMethod,
               status: "completed",
               reference: `POS-${Date.now()}`,
@@ -1504,11 +1615,16 @@ export function OrderScreenLive({
       }
 
       toast.success("Order placed", {
-        message: checkoutPaymentStatus === "paid" ? "Payment captured" : "Saved as unpaid",
+        message: staffMeal
+          ? "Saved as NC (no charge)"
+          : checkoutPaymentStatus === "paid"
+            ? "Payment captured"
+            : "Saved as unpaid",
         durationMs: 2600
       });
 
       reset();
+      clearBillAdjustments();
       // Paid → free the table. Open tab → keep it selected so the bill stays attached.
       if (checkoutPaymentStatus === "paid") {
         setSelectedTableId(null);
@@ -1581,7 +1697,10 @@ export function OrderScreenLive({
       }
     }
 
-    const subtotal = editingItems.reduce((sum, item) => sum + item.priceSnapshot * item.quantity, 0);
+    const subtotal = editingItems.reduce(
+      (sum, item) => sum + (item.isComplimentary ? 0 : item.priceSnapshot * item.quantity),
+      0
+    );
     const tax = editingPricingBase.tax;
     const serviceCharge = editingPricingBase.serviceCharge;
     const discount = editingPricingBase.discount;
@@ -1607,7 +1726,8 @@ export function OrderScreenLive({
             priceSnapshot: item.priceSnapshot,
             quantity: item.quantity,
             notes: item.notes ?? "",
-            lineTotal: item.priceSnapshot * item.quantity
+            lineTotal: item.isComplimentary ? 0 : item.priceSnapshot * item.quantity,
+            isComplimentary: Boolean(item.isComplimentary)
           })),
           pricing: {
             subtotal,
@@ -1615,7 +1735,10 @@ export function OrderScreenLive({
             serviceCharge,
             discount,
             grandTotal
-          }
+          },
+          // A hand-edited discount amount replaces any percent discount.
+          discountPercent:
+            discount > 0 && Math.abs(discount - editingDiscountOriginal) < 0.005 ? editingDiscountPercent : 0
         })
       });
       if (!res.ok) throw new Error("Update failed");
@@ -1757,7 +1880,8 @@ export function OrderScreenLive({
           priceSnapshot: item.priceSnapshot,
           quantity: item.quantity,
           notes: item.notes,
-          lineTotal: item.lineTotal
+          lineTotal: item.lineTotal,
+          isComplimentary: Boolean(item.isComplimentary)
         }))
       );
       setEditingPricingBase({
@@ -1765,6 +1889,8 @@ export function OrderScreenLive({
         serviceCharge: fresh.pricing?.serviceCharge ?? 0,
         discount: fresh.pricing?.discount ?? 0
       });
+      setEditingDiscountPercent(Number(fresh.discountPercent ?? 0));
+      setEditingDiscountOriginal(Number(fresh.pricing?.discount ?? 0));
     } catch {
       // ignore; modal still opens with available data
     }
@@ -1887,9 +2013,28 @@ export function OrderScreenLive({
                         </div>
                       </div>
                       <div className="mt-2 flex items-center justify-between">
-                        <p className="text-sm font-semibold text-text-primary">
-                          {formatCurrency(order.pricing?.grandTotal ?? 0)}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="text-sm font-semibold text-text-primary">
+                            {formatCurrency(order.pricing?.grandTotal ?? 0)}
+                          </p>
+                          {(order.complimentaryTotal ?? 0) > 0 ? (
+                            <span
+                              className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-700"
+                              title={order.ncReason ? `NC: ${order.ncReason}` : "No-charge items"}
+                            >
+                              NC {formatCurrency(order.complimentaryTotal ?? 0)}
+                            </span>
+                          ) : null}
+                          {(order.pricing?.discount ?? 0) > 0 ? (
+                            <span
+                              className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700"
+                              title={order.discountReason ? `Discount: ${order.discountReason}` : "Discount"}
+                            >
+                              −{formatCurrency(order.pricing?.discount ?? 0)}
+                              {order.discountPercent ? ` (${order.discountPercent}%)` : ""}
+                            </span>
+                          ) : null}
+                        </div>
                         <Badge variant={order.status === "completed" ? "success" : order.status === "cancelled" ? "danger" : "neutral"}>
                           {order.status}
                         </Badge>
@@ -2425,23 +2570,120 @@ export function OrderScreenLive({
                     className="font-medium text-text-primary tabular-nums"
                   />
                 </div>
+                {staffMeal ? (
+                  <div className="mt-2 flex items-center justify-between text-sm text-amber-700">
+                    <span>NC (no charge)</span>
+                    <span className="font-medium tabular-nums">−{formatCurrency(cartNcValue)}</span>
+                  </div>
+                ) : null}
                 <div className="mt-2 flex items-center justify-between text-sm text-text-secondary">
                   <span>Tax</span>
                   <AnimatedNumber
-                    value={tax}
+                    value={cartTax}
                     format={(n) => formatCurrency(n)}
                     durationMs={180}
                     className="font-medium text-text-primary tabular-nums"
                   />
                 </div>
+                {cartDiscount > 0 ? (
+                  <div className="mt-2 flex items-center justify-between text-sm text-emerald-700">
+                    <span>
+                      Discount
+                      {discountMode === "percent" ? ` (${Math.min(100, discountInput)}%)` : ""}
+                    </span>
+                    <span className="font-medium tabular-nums">−{formatCurrency(cartDiscount)}</span>
+                  </div>
+                ) : null}
                 <div className="mt-4 flex items-center justify-between border-t border-border-subtle pt-4">
                   <span className="text-base font-semibold text-text-primary">Total</span>
                   <AnimatedNumber
-                    value={total}
+                    value={cartPayable}
                     format={(n) => formatCurrency(n)}
                     durationMs={220}
                     className="text-xl font-bold tracking-[-0.02em] text-text-primary tabular-nums"
                   />
+                </div>
+              </div>
+
+              <div className="space-y-3 rounded-2xl border border-border-subtle bg-white p-3">
+                <label className="flex items-center gap-2 text-sm font-medium text-text-primary">
+                  <input
+                    type="checkbox"
+                    checked={staffMeal}
+                    onChange={(event) => setStaffMeal(event.target.checked)}
+                    className="size-4 rounded border-border-subtle"
+                  />
+                  NC — no charge
+                  <span className="text-xs font-normal text-text-muted">
+                    {runningOrder ? "(items being added)" : "(whole order)"}
+                  </span>
+                </label>
+                {staffMeal ? (
+                  <Input
+                    className="h-9 rounded-xl text-sm"
+                    value={ncReason}
+                    maxLength={120}
+                    onChange={(event) => setNcReason(event.target.value)}
+                    placeholder="NC reason — staff meal, owner's guest…"
+                  />
+                ) : null}
+
+                <div className="space-y-2 border-t border-border-subtle pt-3">
+                  <div className="flex items-center justify-between">
+                    <p className="text-sm font-medium text-text-primary">
+                      Discount
+                      {runningOrder ? <span className="ml-1 text-xs font-normal text-text-muted">(on the bill)</span> : null}
+                    </p>
+                    <div className="flex overflow-hidden rounded-lg border border-border-subtle text-xs font-semibold">
+                      {(["flat", "percent"] as const).map((mode) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          onClick={() => setDiscountMode(mode)}
+                          className={[
+                            "cursor-pointer px-2.5 py-1 transition",
+                            discountMode === mode ? "bg-text-primary text-white" : "bg-white text-text-secondary hover:bg-bg-surface"
+                          ].join(" ")}
+                        >
+                          {mode === "flat" ? "₹" : "%"}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex gap-2">
+                    <Input
+                      className="h-9 flex-1 rounded-xl text-sm"
+                      type="number"
+                      min={0}
+                      max={discountMode === "percent" ? 100 : undefined}
+                      step="0.01"
+                      inputMode="decimal"
+                      value={discountValue}
+                      disabled={!runningOrder && staffMeal}
+                      onChange={(event) => setDiscountValue(event.target.value)}
+                      placeholder={discountMode === "percent" ? "e.g. 10 (%)" : "e.g. 50 (₹)"}
+                    />
+                    {runningOrder ? (
+                      <Button
+                        variant="secondary"
+                        className="h-9 rounded-xl px-3 text-xs"
+                        disabled={discountApplying || checkoutProcessing}
+                        aria-busy={discountApplying}
+                        onClick={() => void applyDiscountToBill(runningOrder.id)}
+                      >
+                        {discountApplying ? "Applying…" : discountInput > 0 ? "Apply to bill" : "Clear"}
+                      </Button>
+                    ) : null}
+                  </div>
+                  {discountInput > 0 && !(staffMeal && !runningOrder) ? (
+                    <Input
+                      className="h-9 rounded-xl text-sm"
+                      value={discountReason}
+                      maxLength={120}
+                      onChange={(event) => setDiscountReason(event.target.value)}
+                      placeholder="Discount reason (optional)"
+                    />
+                  ) : null}
                 </div>
               </div>
 
@@ -2463,7 +2705,11 @@ export function OrderScreenLive({
                           {line.quantity} × {line.nameSnapshot}
                         </span>
                         <span className="tabular-nums text-text-secondary">
-                          {formatCurrency(line.lineTotal ?? 0)}
+                          {line.isComplimentary ? (
+                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-700">NC</span>
+                          ) : (
+                            formatCurrency(line.lineTotal ?? 0)
+                          )}
                         </span>
                       </div>
                     ))}
@@ -2471,6 +2717,20 @@ export function OrderScreenLive({
                       <p className="text-xs text-text-muted">No items on this bill yet.</p>
                     ) : null}
                   </div>
+                  {(runningOrder.complimentaryTotal ?? 0) > 0 ? (
+                    <div className="mt-2 flex items-center justify-between border-t border-border-subtle pt-2 text-xs text-amber-700">
+                      <span>NC value (not charged)</span>
+                      <span className="tabular-nums">{formatCurrency(runningOrder.complimentaryTotal ?? 0)}</span>
+                    </div>
+                  ) : null}
+                  {(runningOrder.pricing?.discount ?? 0) > 0 ? (
+                    <div className="mt-1 flex items-center justify-between text-xs text-emerald-700">
+                      <span>
+                        Discount{runningOrder.discountPercent ? ` (${runningOrder.discountPercent}%)` : ""}
+                      </span>
+                      <span className="tabular-nums">−{formatCurrency(runningOrder.pricing?.discount ?? 0)}</span>
+                    </div>
+                  ) : null}
                   <div className="mt-2 flex items-center justify-between border-t border-border-subtle pt-2 text-sm">
                     <span className="font-semibold text-text-secondary">Bill total</span>
                     <span className="font-bold text-text-primary tabular-nums">
@@ -2488,15 +2748,6 @@ export function OrderScreenLive({
 
               {runningOrder ? (
                 <div className="space-y-2">
-                  <label className="flex items-center gap-2 text-sm text-text-secondary">
-                    <input
-                      type="checkbox"
-                      checked={staffMeal}
-                      onChange={(event) => setStaffMeal(event.target.checked)}
-                      className="size-4 rounded border-border-subtle"
-                    />
-                    Staff meal (non-chargeable)
-                  </label>
                   <Button
                     variant="secondary"
                     className="h-11 w-full rounded-2xl"
@@ -2522,7 +2773,10 @@ export function OrderScreenLive({
                   variant="secondary"
                   className="h-11 rounded-2xl"
                   disabled={checkoutProcessing || printBillLoading}
-                  onClick={() => reset()}
+                  onClick={() => {
+                    reset();
+                    clearBillAdjustments();
+                  }}
                 >
                   Clear cart
                 </Button>
@@ -2816,48 +3070,70 @@ export function OrderScreenLive({
                     }
                     placeholder="Notes (optional)"
                   />
+                  <label className="mt-2 flex items-center gap-2 text-xs font-medium text-text-secondary">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(item.isComplimentary)}
+                      onChange={(e) =>
+                        setEditingItems((prev) =>
+                          prev.map((it, i) => (i === idx ? { ...it, isComplimentary: e.target.checked } : it))
+                        )
+                      }
+                      className="size-4 rounded border-border-subtle"
+                    />
+                    NC — no charge (manager only)
+                  </label>
                 </div>
               ))}
               <div className="grid grid-cols-2 gap-3 pt-2 text-sm">
-                <Input
-                  className="h-10 rounded-xl bg-white"
-                  type="number"
-                  min={0}
-                  step="0.01"
-                  value={editingPricingBase.tax}
-                  onChange={(e) =>
-                    setEditingPricingBase((prev) => ({ ...prev, tax: Number(e.target.value || 0) }))
-                  }
-                  placeholder="Tax"
-                />
-                <Input
-                  className="h-10 rounded-xl bg-white"
-                  type="number"
-                  min={0}
-                  step="0.01"
-                  value={editingPricingBase.serviceCharge}
-                  onChange={(e) =>
-                    setEditingPricingBase((prev) => ({ ...prev, serviceCharge: Number(e.target.value || 0) }))
-                  }
-                  placeholder="Service charge"
-                />
-                <Input
-                  className="h-10 rounded-xl bg-white"
-                  type="number"
-                  min={0}
-                  step="0.01"
-                  value={editingPricingBase.discount}
-                  onChange={(e) =>
-                    setEditingPricingBase((prev) => ({ ...prev, discount: Number(e.target.value || 0) }))
-                  }
-                  placeholder="Discount"
-                />
+                <label className="space-y-1">
+                  <span className="block text-xs font-semibold text-text-secondary">Tax (₹)</span>
+                  <Input
+                    className="h-10 rounded-xl bg-white"
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={editingPricingBase.tax}
+                    onChange={(e) =>
+                      setEditingPricingBase((prev) => ({ ...prev, tax: Number(e.target.value || 0) }))
+                    }
+                    placeholder="Tax"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="block text-xs font-semibold text-text-secondary">Service charge (₹)</span>
+                  <Input
+                    className="h-10 rounded-xl bg-white"
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={editingPricingBase.serviceCharge}
+                    onChange={(e) =>
+                      setEditingPricingBase((prev) => ({ ...prev, serviceCharge: Number(e.target.value || 0) }))
+                    }
+                    placeholder="Service charge"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="block text-xs font-semibold text-text-secondary">Discount (₹)</span>
+                  <Input
+                    className="h-10 rounded-xl bg-white"
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={editingPricingBase.discount}
+                    onChange={(e) =>
+                      setEditingPricingBase((prev) => ({ ...prev, discount: Number(e.target.value || 0) }))
+                    }
+                    placeholder="Discount"
+                  />
+                </label>
                 <div />
                 <div className="rounded-xl border border-border-subtle bg-white px-3 py-2">
                   Subtotal:{" "}
                   <span className="font-semibold">
                     {formatCurrency(
-                      editingItems.reduce((sum, item) => sum + item.priceSnapshot * item.quantity, 0)
+                      editingItems.reduce((sum, item) => sum + (item.isComplimentary ? 0 : item.priceSnapshot * item.quantity), 0)
                     )}
                   </span>
                 </div>
@@ -2867,7 +3143,7 @@ export function OrderScreenLive({
                     {formatCurrency(
                       Math.max(
                         0,
-                        editingItems.reduce((sum, item) => sum + item.priceSnapshot * item.quantity, 0) +
+                        editingItems.reduce((sum, item) => sum + (item.isComplimentary ? 0 : item.priceSnapshot * item.quantity), 0) +
                           (editingPricingBase.tax ?? 0) +
                           (editingPricingBase.serviceCharge ?? 0) -
                           (editingPricingBase.discount ?? 0)

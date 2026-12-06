@@ -50,6 +50,11 @@ const orderSchema = new Schema(
     kotCount: { type: Number, default: 0, min: 0 },
     /** Value of complimentary (staff) lines, for reporting only — never billed. */
     complimentaryTotal: { type: Number, default: 0, min: 0 },
+    /** Why the bill (or its lines) went NC — shown in records. */
+    ncReason: { type: String, trim: true, maxlength: 120 },
+    /** Percent discount, if one was given (kept so the amount follows new items). */
+    discountPercent: { type: Number, default: 0, min: 0, max: 100 },
+    discountReason: { type: String, trim: true, maxlength: 120 },
     paymentStatus: {
       type: String,
       enum: ["unpaid", "partial", "paid", "refunded"],

@@ -6,6 +6,7 @@ import { UnhandledErrorsListener } from "@/components/utils/unhandled-errors-lis
 import { RouteTransitionOverlay } from "@/components/utils/route-transition-overlay";
 import { ToastViewport } from "@/components/utils/toast-viewport";
 import { RestaurantConfigBootstrap } from "@/components/utils/restaurant-config-bootstrap";
+import { PageTitle } from "@/components/layout/page-title";
 
 const manrope = Manrope({
   subsets: ["latin"],
@@ -47,6 +48,7 @@ export default function RootLayout({
         suppressHydrationWarning
         className={`${manrope.variable} min-h-screen w-full max-w-full overflow-x-clip antialiased`}
       >
+        <PageTitle />
         <UnhandledErrorsListener />
         <RestaurantConfigBootstrap />
         <RouteTransitionOverlay />

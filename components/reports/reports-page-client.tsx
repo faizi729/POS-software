@@ -53,6 +53,9 @@ type SalesReport = {
   cancelledCount: number;
   avgOrderValue: number;
   discountTotal: number;
+  discountCount?: number;
+  ncTotal?: number;
+  ncCount?: number;
   dailySales: { date: string; revenue: number; orders: number; tax: number }[];
   channelBreakdown: { channel: string; revenue: number; orders: number }[];
   paymentBreakdown: { method: string; total: number; count: number }[];
@@ -1067,10 +1070,11 @@ function SalesTab({
       {/* Summary cards */}
       {data ? (
         <>
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             <StatCard title="Total Revenue" value={formatCurrency(data.totalRevenue)} delta={`${data.orderCount} orders`} icon={<Wallet className="h-5 w-5" />} />
             <StatCard title="Cancelled" value={String(data.cancelledCount)} delta="cancelled orders" icon={<ShoppingBag className="h-5 w-5" />} />
-            <StatCard title="Discounts" value={formatCurrency(data.discountTotal)} delta="total applied" icon={<CreditCard className="h-5 w-5" />} />
+            <StatCard title="Discounts" value={formatCurrency(data.discountTotal)} delta={`${data.discountCount ?? 0} bills`} icon={<CreditCard className="h-5 w-5" />} />
+            <StatCard title="NC (No Charge)" value={formatCurrency(data.ncTotal ?? 0)} delta={`${data.ncCount ?? 0} bills · not in revenue`} icon={<ShoppingBag className="h-5 w-5" />} />
             <StatCard title="Avg Order Value" value={formatCurrency(data.avgOrderValue)} delta={`Tax: ${formatCurrency(data.totalTax)}`} icon={<TrendingUp className="h-5 w-5" />} />
           </div>
 

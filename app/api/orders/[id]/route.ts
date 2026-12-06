@@ -4,7 +4,7 @@ import { ok, fail, handleRouteError } from "@/lib/api/response";
 import { withAuth } from "@/lib/auth/with-auth";
 import { ORDER_STATUSES, ORDER_TYPES, PAYMENT_ORDER_STATUSES } from "@/lib/constants/roles";
 import { connectToDatabase } from "@/lib/db/connect";
-import { Table, Waiter } from "@/models";
+import { Order, Table, Waiter } from "@/models";
 import { deleteOrder, getOrderById, updateOrder } from "@/server/repositories/mongo-repository";
 import { z } from "zod";
 
@@ -28,10 +28,14 @@ const orderUpdateSchema = z.object({
         priceSnapshot: z.number().min(0),
         quantity: z.number().int().min(1),
         notes: z.string().optional(),
-        lineTotal: z.number().min(0)
+        lineTotal: z.number().min(0),
+        isComplimentary: z.boolean().optional()
       })
     )
     .optional(),
+  ncReason: z.string().trim().max(120).optional(),
+  discountPercent: z.number().min(0).max(100).optional(),
+  discountReason: z.string().trim().max(120).optional(),
   pricing: z
     .object({
       subtotal: z.number().min(0),
@@ -72,6 +76,18 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
     const payload = orderUpdateSchema.parse(body);
     await connectToDatabase();
 
+    // NC is a manager call: a cashier may keep existing NC lines but not add more.
+    if (payload.items && session.role !== "owner" && session.role !== "manager") {
+      const ncValue = (lines: Array<{ priceSnapshot: number; quantity: number; isComplimentary?: boolean | null }>) =>
+        lines.reduce((sum, line) => sum + (line.isComplimentary ? line.priceSnapshot * line.quantity : 0), 0);
+      const existing = await Order.findOne({ _id: id, restaurantId: session.restaurantId })
+        .select("items.priceSnapshot items.quantity items.isComplimentary")
+        .lean();
+      if (ncValue(payload.items) > ncValue((existing?.items ?? []) as never[]) + 0.01) {
+        return fail("Only a manager can mark items NC (no charge)", 403);
+      }
+    }
+
     // Resolve the waiter's display name server-side so the order always shows who took it.
     let waiterName: string | undefined;
     if (payload.waiterId) {
@@ -88,6 +104,7 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
 
     const order = await updateOrder(id, session.restaurantId, {
       ...payload,
+      actorId: session.userId,
       ...(waiterName ? { waiterName } : {})
     });
 

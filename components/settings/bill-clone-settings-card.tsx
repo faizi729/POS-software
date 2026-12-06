@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Modal } from "@/components/ui/modal";
+import { toast } from "@/lib/toast";
 
 type CloneResponse = {
   success: boolean;
@@ -392,26 +393,60 @@ export function BillCloneSettingsCard({ restaurantName, restaurantId, onTemplate
     }
   }
 
-  async function updateTemplate() {
-    if (!templateId) return;
+  /**
+   * Saves exactly what is in the editor. The layout is passed in directly: reading
+   * `editLayout` right after `setEditLayout` returns the OLD value (state updates are
+   * async), which is why visual-editor changes used to be silently discarded.
+   */
+  async function updateTemplate(layoutOverride?: any) {
+    if (!restaurantId) {
+      setEditError("Missing restaurant id. Cannot save template.");
+      return;
+    }
+    let structured: any;
+    let layout: any;
     try {
-      const res = await fetch(`/api/bill/clone/${templateId}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          structured: JSON.parse(editStructured || "{}"),
-          layout: JSON.parse(editLayout || "{}")
-        })
-      });
-      const payload = (await res.json()) as { success: boolean; error?: string };
+      structured = JSON.parse(editStructured || "{}");
+      layout = layoutOverride ?? JSON.parse(editLayout || "{}");
+    } catch {
+      setEditError("Invalid JSON. Please fix it before saving.");
+      return;
+    }
+    try {
+      const res = templateId
+        ? await fetch(`/api/bill/clone/${templateId}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ structured, layout })
+          })
+        : await fetch("/api/bill/clone/save", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ restaurantId, name: `${restaurantName} Receipt`, structured, layout })
+          });
+      const payload = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        error?: string;
+        data?: { id?: string; error?: string };
+      };
       if (!res.ok || !payload?.success) {
-        setError(payload?.error ?? "Failed to update template.");
+        setEditError(payload?.data?.error ?? payload?.error ?? "Failed to save receipt template.");
         return;
       }
+      if (!templateId && payload.data?.id) {
+        setTemplateId(payload.data.id);
+        try {
+          onTemplateSaved?.(payload.data.id);
+        } catch {}
+      }
+      // Keep the card's copy in sync so re-opening the editor shows the saved version.
+      setEditLayout(JSON.stringify(layout, null, 2));
+      setEditError("");
       setEditOpen(false);
+      toast.success("Receipt saved", { message: "New bills will print with these changes.", durationMs: 2600 });
     } catch (e) {
       console.error(e);
-      setError("Failed to update template.");
+      setEditError("Failed to save receipt template.");
     }
   }
 
@@ -706,7 +741,6 @@ export function BillCloneSettingsCard({ restaurantName, restaurantId, onTemplate
               variant="secondary"
               className="h-10 rounded-2xl"
               onClick={() => {
-                if (editTab === "visual") applyVisualToLayout();
                 previewFromEditor();
               }}
             >
@@ -715,7 +749,12 @@ export function BillCloneSettingsCard({ restaurantName, restaurantId, onTemplate
             <Button
               className="h-10 rounded-2xl"
               onClick={() => {
-                if (editTab === "visual") applyVisualToLayout();
+                if (editTab === "visual") {
+                  const applied = applyVisualToLayout();
+                  if (!applied) return;
+                  void updateTemplate(applied);
+                  return;
+                }
                 void updateTemplate();
               }}
             >

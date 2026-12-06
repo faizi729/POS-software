@@ -11,6 +11,9 @@ export function toOrderDto(order: Record<string, any>) {
     tableNo: order.tableNo ?? "",
     kotCount: order.kotCount ?? 0,
     complimentaryTotal: order.complimentaryTotal ?? 0,
+    ncReason: order.ncReason ?? "",
+    discountPercent: order.discountPercent ?? 0,
+    discountReason: order.discountReason ?? "",
     items: (order.items ?? []).map((item: Record<string, any>) => ({
       id: String(item._id),
       menuItemId: String(item.menuItemId),

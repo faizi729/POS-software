@@ -21,6 +21,13 @@ export type InvoiceRow = {
   customer: { name: string; phone: string };
   itemCount: number;
   total: number;
+  discount: number;
+  discountPercent: number;
+  discountReason: string;
+  /** Menu value of NC (no charge) lines. */
+  ncValue: number;
+  ncReason: string;
+  isFullNc: boolean;
   createdAt: string;
 };
 
@@ -90,6 +97,7 @@ export function InvoicesPageClient({
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("completed");
   const [paymentFilter, setPaymentFilter] = useState("all");
+  const [adjustFilter, setAdjustFilter] = useState("all");
   const [preset, setPreset] = useState("30days");
   const [customStart, setCustomStart] = useState("");
   const [customEnd, setCustomEnd] = useState("");
@@ -101,8 +109,20 @@ export function InvoicesPageClient({
     let list = orders.filter((row) => {
       if (statusFilter !== "all" && row.status !== statusFilter) return false;
       if (paymentFilter !== "all" && row.paymentStatus !== paymentFilter) return false;
+      if (adjustFilter === "nc" && row.ncValue <= 0) return false;
+      if (adjustFilter === "discount" && row.discount <= 0) return false;
+      if (adjustFilter === "either" && row.ncValue <= 0 && row.discount <= 0) return false;
       if (q) {
-        const hay = [row.orderNumber, row.tokenNumber, row.tableNo, row.customer.name, row.customer.phone, row.waiterName]
+        const hay = [
+          row.orderNumber,
+          row.tokenNumber,
+          row.tableNo,
+          row.customer.name,
+          row.customer.phone,
+          row.waiterName,
+          row.ncReason,
+          row.discountReason
+        ]
           .join(" ")
           .toLowerCase();
         if (!hay.includes(q)) return false;
@@ -119,9 +139,13 @@ export function InvoicesPageClient({
     return [...list].sort((a, b) =>
       key === "total" ? (a.total - b.total) * sign : a.createdAt.localeCompare(b.createdAt) * sign
     );
-  }, [orders, query, statusFilter, paymentFilter, preset, customStart, customEnd, sort]);
+  }, [orders, query, statusFilter, paymentFilter, adjustFilter, preset, customStart, customEnd, sort]);
 
   const invoiceTotal = rows.reduce((sum, row) => sum + row.total, 0);
+  const discountTotal = rows.reduce((sum, row) => sum + row.discount, 0);
+  const discountCount = rows.filter((row) => row.discount > 0).length;
+  const ncTotal = rows.reduce((sum, row) => sum + row.ncValue, 0);
+  const ncCount = rows.filter((row) => row.ncValue > 0).length;
 
   async function printRow(row: InvoiceRow) {
     if (row.status !== "completed") {
@@ -149,7 +173,24 @@ export function InvoicesPageClient({
     if (!rows.length) return;
     downloadCsv(
       `invoices-${preset}.csv`,
-      ["Invoice", "Token", "Date", "Table", "Waiter", "Customer", "Phone", "Items", "Total", "Status", "Payment"],
+      [
+        "Invoice",
+        "Token",
+        "Date",
+        "Table",
+        "Waiter",
+        "Customer",
+        "Phone",
+        "Items",
+        "Discount",
+        "Discount %",
+        "Discount reason",
+        "NC value",
+        "NC reason",
+        "Total",
+        "Status",
+        "Payment"
+      ],
       rows.map((row) => [
         row.orderNumber,
         String(row.tokenNumber),
@@ -159,6 +200,11 @@ export function InvoicesPageClient({
         row.customer.name,
         row.customer.phone,
         String(row.itemCount),
+        row.discount.toFixed(2),
+        row.discountPercent ? String(row.discountPercent) : "",
+        row.discountReason,
+        row.ncValue.toFixed(2),
+        row.ncReason,
         row.total.toFixed(2),
         row.status,
         row.paymentStatus
@@ -266,6 +312,19 @@ export function InvoicesPageClient({
               </select>
             </div>
             <div className="space-y-1">
+              <p className="text-xs font-semibold text-text-secondary">NC / Discount</p>
+              <select
+                className="h-10 rounded-xl border border-border-subtle bg-white px-3 text-sm text-text-primary outline-none"
+                value={adjustFilter}
+                onChange={(e) => setAdjustFilter(e.target.value)}
+              >
+                <option value="all">All bills</option>
+                <option value="nc">NC only</option>
+                <option value="discount">Discounted only</option>
+                <option value="either">NC or discounted</option>
+              </select>
+            </div>
+            <div className="space-y-1">
               <p className="text-xs font-semibold text-text-secondary">Sort by</p>
               <select
                 className="h-10 rounded-xl border border-border-subtle bg-white px-3 text-sm text-text-primary outline-none"
@@ -282,7 +341,7 @@ export function InvoicesPageClient({
         </CardContent>
       </Card>
 
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid gap-4 md:grid-cols-3 xl:grid-cols-5">
         <div className="surface-card p-4">
           <p className="text-xs font-semibold uppercase tracking-wide text-text-secondary">Invoices</p>
           <p className="mt-1 text-xl font-bold text-text-primary">{rows.length}</p>
@@ -296,6 +355,16 @@ export function InvoicesPageClient({
           <p className="mt-1 text-xl font-bold text-text-primary">
             {formatCurrency(rows.length ? invoiceTotal / rows.length : 0)}
           </p>
+        </div>
+        <div className="surface-card p-4">
+          <p className="text-xs font-semibold uppercase tracking-wide text-text-secondary">Discounts given</p>
+          <p className="mt-1 text-xl font-bold text-emerald-700">{formatCurrency(discountTotal)}</p>
+          <p className="text-xs text-text-muted">{discountCount} bills</p>
+        </div>
+        <div className="surface-card p-4">
+          <p className="text-xs font-semibold uppercase tracking-wide text-text-secondary">NC (no charge)</p>
+          <p className="mt-1 text-xl font-bold text-amber-700">{formatCurrency(ncTotal)}</p>
+          <p className="text-xs text-text-muted">{ncCount} bills · not in revenue</p>
         </div>
       </div>
 
@@ -313,6 +382,8 @@ export function InvoicesPageClient({
                 <TableHead>Waiter</TableHead>
                 <TableHead>Customer</TableHead>
                 <TableHead className="text-right">Items</TableHead>
+                <TableHead className="text-right">Discount</TableHead>
+                <TableHead className="text-right">NC</TableHead>
                 <TableHead className="text-right">Total</TableHead>
                 <TableHead>Payment</TableHead>
                 <TableHead className="text-right">Action</TableHead>
@@ -321,7 +392,7 @@ export function InvoicesPageClient({
             <TableBody>
               {rows.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={9} className="py-8 text-center text-text-secondary">
+                  <TableCell colSpan={11} className="py-8 text-center text-text-secondary">
                     No invoices match these filters.
                   </TableCell>
                 </TableRow>
@@ -355,6 +426,32 @@ export function InvoicesPageClient({
                       ) : null}
                     </TableCell>
                     <TableCell className="text-right">{row.itemCount}</TableCell>
+                    <TableCell className="text-right">
+                      {row.discount > 0 ? (
+                        <span className="font-medium text-emerald-700" title={row.discountReason || undefined}>
+                          −{formatCurrency(row.discount)}
+                          {row.discountPercent ? (
+                            <span className="block text-[11px] text-text-muted">{row.discountPercent}%</span>
+                          ) : null}
+                        </span>
+                      ) : (
+                        <span className="text-text-muted">—</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {row.ncValue > 0 ? (
+                        <span className="inline-flex flex-col items-end" title={row.ncReason || undefined}>
+                          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-700">
+                            {row.isFullNc ? "NC bill" : "NC"} {formatCurrency(row.ncValue)}
+                          </span>
+                          {row.ncReason ? (
+                            <span className="mt-0.5 max-w-[140px] truncate text-[11px] text-text-muted">{row.ncReason}</span>
+                          ) : null}
+                        </span>
+                      ) : (
+                        <span className="text-text-muted">—</span>
+                      )}
+                    </TableCell>
                     <TableCell className="text-right font-semibold text-text-primary">
                       {formatCurrency(row.total)}
                     </TableCell>

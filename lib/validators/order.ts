@@ -14,7 +14,9 @@ export const orderItemSchema = z.object({
   priceSnapshot: z.number().min(0),
   quantity: z.number().int().positive(),
   notes: z.string().max(200).optional(),
-  lineTotal: z.number().min(0)
+  lineTotal: z.number().min(0),
+  /** NC (no charge) line — billed at 0, manager/owner only. */
+  isComplimentary: z.boolean().optional()
 });
 
 export const orderSchema = z.object({
@@ -41,6 +43,9 @@ export const orderSchema = z.object({
     grandTotal: z.number().min(0)
   }),
   paymentStatus: z.enum(["unpaid", "partial", "paid", "refunded"]).default("unpaid"),
+  ncReason: z.string().trim().max(120).optional(),
+  discountPercent: z.number().min(0).max(100).optional(),
+  discountReason: z.string().trim().max(120).optional(),
   createdBy: z.string().min(1)
 });
 

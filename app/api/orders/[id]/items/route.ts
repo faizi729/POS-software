@@ -6,7 +6,7 @@ import { withAuth } from "@/lib/auth/with-auth";
 import { connectToDatabase } from "@/lib/db/connect";
 import { auditHotel } from "@/lib/hotel/audit";
 import { isOpenForItems, toOrderDto } from "@/lib/pos/order-dto";
-import { lineTotalOf, priceOrder } from "@/lib/pos/pricing";
+import { lineTotalOf, repriceOrder as reprice, taxSettingsFrom as settingsFor } from "@/lib/pos/pricing";
 import { requireModuleForTenant } from "@/lib/modules";
 import { MenuItem, Order, Restaurant, Waiter } from "@/models";
 
@@ -24,40 +24,18 @@ const addSchema = z.object({
     )
     .min(1)
     .max(50),
+  ncReason: z.string().trim().max(120).optional(),
   tableNo: z.string().max(20).optional().or(z.literal("")),
   waiterId: z.string().min(1).optional()
 });
 
 const compSchema = z.object({
   itemIds: z.array(z.string()).min(1),
-  isComplimentary: z.boolean()
+  isComplimentary: z.boolean(),
+  ncReason: z.string().trim().max(120).optional()
 });
 
 const round2 = (value: number) => Math.round((Number(value) || 0) * 100) / 100;
-
-function settingsFor(restaurant: Record<string, any> | null) {
-  const settings = (restaurant?.settings ?? {}) as Record<string, any>;
-  return { gstPercent: Number(settings.gstRatePercent ?? 0) || 0 };
-}
-
-/** Recomputes the whole order (billable lines only) and keeps comp totals separate. */
-function reprice(order: Record<string, any>, gstPercent: number) {
-  const pricing = priceOrder(order.items ?? [], {
-    gstPercent,
-    serviceChargePercent: 0,
-    discount: order.pricing?.discount ?? 0
-  });
-  return {
-    pricing: {
-      subtotal: pricing.subtotal,
-      tax: pricing.tax,
-      serviceCharge: pricing.serviceCharge,
-      discount: pricing.discount,
-      grandTotal: pricing.grandTotal
-    },
-    complimentaryTotal: pricing.complimentaryTotal
-  };
-}
 
 /** Add items to a running order (same bill, same order number). */
 export async function POST(request: NextRequest, ctx: Ctx) {
@@ -115,10 +93,11 @@ export async function POST(request: NextRequest, ctx: Ctx) {
       });
 
       const restaurant = await Restaurant.findById(session.restaurantId).select("settings").lean();
-      const gstPercent = settingsFor(restaurant).gstPercent;
+      const taxSettings = settingsFor(restaurant);
 
       (order.items as unknown as Array<Record<string, unknown>>).push(...lines);
       if (data.tableNo) order.tableNo = data.tableNo;
+      if (wantsComp && data.ncReason) order.ncReason = data.ncReason;
 
       // Same phone, next waiter: the added batch re-attributes the ticket.
       if (data.waiterId) {
@@ -134,7 +113,7 @@ export async function POST(request: NextRequest, ctx: Ctx) {
         order.waiterName = waiter.name;
       }
 
-      const priced = reprice(order, gstPercent);
+      const priced = reprice(order, taxSettings);
       order.pricing = priced.pricing as typeof order.pricing;
       order.complimentaryTotal = priced.complimentaryTotal;
 
@@ -185,7 +164,9 @@ export async function PATCH(request: NextRequest, ctx: Ctx) {
       if (!touched) return fail("No matching items", 404);
 
       const restaurant = await Restaurant.findById(session.restaurantId).select("settings").lean();
-      const priced = reprice(order, settingsFor(restaurant).gstPercent);
+      const priced = reprice(order, settingsFor(restaurant));
+      if (parsed.data.isComplimentary && parsed.data.ncReason) order.ncReason = parsed.data.ncReason;
+      if (!(order.items ?? []).some((item) => item.isComplimentary)) order.ncReason = undefined;
       order.pricing = priced.pricing as typeof order.pricing;
       order.complimentaryTotal = priced.complimentaryTotal;
       await order.save();

@@ -10,7 +10,7 @@ export default async function InvoicesPage() {
   const [restaurant, orders] = await Promise.all([
     Restaurant.findById(session.restaurantId).select("name settings.gstin").lean(),
     Order.find({ restaurantId: session.restaurantId })
-      .select("orderNumber tokenNumber status paymentStatus tableNo waiterName customer items pricing createdAt completedAt")
+      .select("orderNumber tokenNumber status paymentStatus tableNo waiterName customer items pricing complimentaryTotal ncReason discountPercent discountReason createdAt completedAt")
       .sort({ createdAt: -1 })
       .limit(300)
       .lean()
@@ -30,6 +30,14 @@ export default async function InvoicesPage() {
     },
     itemCount: (order.items ?? []).reduce((sum, item) => sum + Number(item.quantity ?? 0), 0),
     total: Number(order.pricing?.grandTotal ?? 0),
+    discount: Number(order.pricing?.discount ?? 0),
+    discountPercent: Number(order.discountPercent ?? 0),
+    discountReason: order.discountReason ?? "",
+    ncValue: Number(order.complimentaryTotal ?? 0),
+    ncReason: order.ncReason ?? "",
+    // Whole bill went NC: every line is no-charge.
+    isFullNc:
+      (order.items ?? []).length > 0 && (order.items ?? []).every((item) => Boolean(item.isComplimentary)),
     createdAt: order.createdAt?.toISOString?.() ?? ""
   }));
 

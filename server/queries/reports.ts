@@ -30,6 +30,11 @@ export type SalesReportResult = {
   cancelledCount: number;
   avgOrderValue: number;
   discountTotal: number;
+  /** Bills that carried a discount. */
+  discountCount: number;
+  /** Menu value of NC (no charge) lines — never part of revenue. */
+  ncTotal: number;
+  ncCount: number;
   dailySales: { date: string; revenue: number; orders: number; tax: number }[];
   channelBreakdown: { channel: string; revenue: number; orders: number }[];
   paymentBreakdown: { method: string; total: number; count: number }[];
@@ -56,6 +61,7 @@ export async function getSalesReport(params: {
       status: 1,
       type: 1,
       pricing: 1,
+      complimentaryTotal: 1,
       createdAt: 1
     })
     .lean();
@@ -97,6 +103,9 @@ export async function getSalesReport(params: {
   const totalRevenue = completed.reduce((s, o) => s + (o.pricing?.grandTotal ?? 0), 0);
   const totalTax = completed.reduce((s, o) => s + (o.pricing?.tax ?? 0), 0);
   const discountTotal = completed.reduce((s, o) => s + (o.pricing?.discount ?? 0), 0);
+  const discountCount = completed.filter((o) => (o.pricing?.discount ?? 0) > 0).length;
+  const ncTotal = completed.reduce((s, o) => s + Number((o as any).complimentaryTotal ?? 0), 0);
+  const ncCount = completed.filter((o) => Number((o as any).complimentaryTotal ?? 0) > 0).length;
   const orderCount = completed.length;
   const avgOrderValue = orderCount > 0 ? totalRevenue / orderCount : 0;
 
@@ -140,6 +149,9 @@ export async function getSalesReport(params: {
     cancelledCount: cancelled.length,
     avgOrderValue,
     discountTotal,
+    discountCount,
+    ncTotal,
+    ncCount,
     dailySales: [...dailyMap.values()].sort((a, b) => a.date.localeCompare(b.date)),
     channelBreakdown: [...channelMap.values()],
     paymentBreakdown: paymentAgg.map((p) => ({ method: p._id, total: p.total, count: p.count })),
