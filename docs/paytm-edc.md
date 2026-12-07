@@ -1,5 +1,8 @@
 # Paytm EDC at the POS counter
 
+> **Currently PAUSED.** The counter takes **Cash / UPI / Card** (UPI on your own QR, card on your own machine; the cashier confirms after seeing the money).
+> Split works with Cash / UPI / Card parts. Paytm EDC is hidden and every Paytm route answers "not set up" until you add `PAYTM_EDC_ENABLED=true` (plus the five `PAYTM_*` values below) to `.env` and restart.
+
 POS bills can be paid by **Cash**, **Paytm EDC** (the card/UPI machine at the counter) or **Split** (part EDC, part cash).
 This covers POS orders only. Hotel folios, room charges, banquet and WhatsApp payments are separate and unchanged.
 
@@ -18,7 +21,7 @@ PAYTM_MERCHANT_KEY=merchant-key     # secret
 PAYTM_POS_VERSION=                  # optional, only if Paytm asks for head.version
 ```
 
-- If **any** of the first five is blank, "Paytm EDC" and "Split" are greyed out in the Settle window and Cash still works.
+- Also set `PAYTM_EDC_ENABLED=true`. Without it (or if **any** of the five values is blank), "Paytm EDC" is hidden in the Settle window; Cash / UPI / Card and Split (between those) still work. When on, Paytm EDC also appears as a choice inside Split.
 - Restart the app after changing `.env`.
 - Paytm's docs show two staging hosts (`securegw-stage.paytmpayments.in` and `securestage.paytmpayments.com`). Use the one Paytm confirms for your account.
 

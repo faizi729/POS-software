@@ -13,7 +13,7 @@ import { Modal } from "@/components/ui/modal";
 import { TablePickerModal, type PosTable } from "@/components/pos/TablePickerModal";
 import { PaymentDialog, type PaymentSummaryView } from "@/components/pos/payment-dialog";
 import { paymentMethodLabel } from "@/lib/pos/payment-labels";
-import { TableBoard, type PosTableRow } from "@/components/pos/table-board";
+import { TableBoard, type PosTableRow, type TableOrderAction } from "@/components/pos/table-board";
 import { formatCurrency } from "@/lib/utils/format";
 import { useOrderStore } from "@/store/order-store";
 import { AnimatedNumber } from "@/components/utils/animated-number";
@@ -362,7 +362,7 @@ function buildInvoiceHtml(params: {
     <div class="inv-header">
       <h1>${escapeHtml(params.restaurantName || "Restaurant")}</h1>
       ${params.gstin ? `<p>GSTIN: ${escapeHtml(params.gstin)}</p>` : ""}
-      <p>Tax Invoice</p>
+      <p>${order.paymentStatus === "paid" ? "Tax Invoice" : "Bill"}</p>
     </div>
     <div class="inv-meta">
       <div class="col">
@@ -802,12 +802,22 @@ export function OrderScreenLive({
   const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
   const [tablePickerOpen, setTablePickerOpen] = useState(false);
   const [orderType, setOrderType] = useState<"dine_in" | "takeaway">("dine_in");
-  /** "" = not chosen yet (never preselected), "counter" = Cash / Paytm EDC / Split, "room" = guest folio. */
-  const [paymentMethod, setPaymentMethod] = useState<"" | "counter" | "room">("");
+  /** "" = not chosen yet (never preselected); cash / upi / card = paid at the counter now; "room" = guest folio. */
+  const [paymentMethod, setPaymentMethod] = useState<"" | "cash" | "upi" | "card" | "split" | "room">("");
+  /** Order summary opened from a table card on the floor. */
+  const [summaryView, setSummaryView] = useState<{
+    order: RecentOrder;
+    tableNo: string;
+    paidPaise: number;
+    remainingPaise: number;
+  } | null>(null);
+  const [tableActionBusy, setTableActionBusy] = useState<string | null>(null);
   /** Bill open in the Settle (payment) window. */
   const [settleOrderId, setSettleOrderId] = useState<string | null>(null);
   /** Settle opened straight from checkout → free the table / leave the table route once paid. */
   const [settleFromCheckout, setSettleFromCheckout] = useState(false);
+  /** Settle window opens straight on Split when the cashier picked Split at checkout. */
+  const [settleInitialMethod, setSettleInitialMethod] = useState<"split" | undefined>(undefined);
   const [roomChargeNumber, setRoomChargeNumber] = useState("");
   const [roomChargeId, setRoomChargeId] = useState("");
   const [inhouseRooms, setInhouseRooms] = useState<
@@ -1657,8 +1667,26 @@ export function OrderScreenLive({
           setRoomChargeId("");
           setRoomChargeNumber("");
           closedNow = true;
+        } else if (paymentMethod === "cash" || paymentMethod === "upi" || paymentMethod === "card") {
+          // Paid at the counter now. The server checks the amount against the bill (never more than due).
+          const payRes = await fetch(`/api/orders/${orderPayload.data.id}/payments/cash`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ method: paymentMethod, amountPaise: Math.round(billTotal * 100) })
+          }).catch(() => null);
+          if (payRes?.ok) {
+            closedNow = true;
+          } else {
+            // The order exists (kitchen has it) — never create it again; take the payment in Settle.
+            const payload = payRes ? await payRes.json().catch(() => ({} as any)) : {};
+            toast.error("Payment not recorded", {
+              message: `${payload?.error || "Could not save the payment"}. Take it in the Settle window.`,
+              durationMs: 4200
+            });
+            openSettle = true;
+          }
         } else {
-          // Cash / Paytm EDC / Split: taken in the payment window. Nothing is paid until then.
+          // Split (or anything else): parts are taken in the Settle window.
           openSettle = true;
         }
       }
@@ -1698,6 +1726,7 @@ export function OrderScreenLive({
       clearBillAdjustments();
       if (openSettle) {
         setSettleFromCheckout(true);
+        setSettleInitialMethod(paymentMethod === "split" ? "split" : undefined);
         setSettleOrderId(orderPayload.data.id);
       }
       setPaymentMethod("");
@@ -1756,6 +1785,52 @@ export function OrderScreenLive({
     }
   }
 
+  /** Floor table card actions: view summary / print bill / edit — straight from the table list. */
+  async function handleTableOrderAction(action: TableOrderAction, orderId: string, table: PosTableRow) {
+    if (tableActionBusy) return;
+    setTableActionBusy(`${action}:${orderId}`);
+    try {
+      const res = await fetch(`/api/orders/${orderId}`, { cache: "no-store" });
+      const json = await res.json().catch(() => ({}));
+      const fetched = json?.data as RecentOrder | undefined;
+      if (!res.ok || !fetched) throw new Error(json?.error || "Could not load the order");
+      const order: RecentOrder = { ...fetched, id: fetched.id ?? orderId };
+
+      if (action === "edit") {
+        await beginOrderEdit(order);
+        return;
+      }
+      if (action === "print") {
+        await printInvoice(
+          order,
+          restaurant?.name ?? "Restaurant",
+          restaurant?.settings?.gstin,
+          (restaurant as any)?.id || (restaurant as any)?._id
+        );
+        return;
+      }
+
+      // view: also show what's been paid so far
+      let paidPaise = 0;
+      let remainingPaise = Math.round((order.pricing?.grandTotal ?? 0) * 100);
+      try {
+        const payRes = await fetch(`/api/orders/${orderId}/payments`, { cache: "no-store" });
+        const payJson = await payRes.json().catch(() => ({}));
+        if (payRes.ok && payJson?.data) {
+          paidPaise = Number(payJson.data.paidPaise ?? 0);
+          remainingPaise = Number(payJson.data.remainingPaise ?? remainingPaise);
+        }
+      } catch {
+        // summary still shows the bill without the paid split
+      }
+      setSummaryView({ order, tableNo: table.number, paidPaise, remainingPaise });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not load the order", { durationMs: 3000 });
+    } finally {
+      setTableActionBusy(null);
+    }
+  }
+
   async function refreshLiveOrders() {
     try {
       const res = await fetch("/api/orders", { cache: "no-store" });
@@ -1772,6 +1847,7 @@ export function OrderScreenLive({
     const fromCheckout = settleFromCheckout;
     setSettleOrderId(null);
     setSettleFromCheckout(false);
+    setSettleInitialMethod(undefined);
     toast.success("Bill paid", { message: summary.orderNumber, durationMs: 2600 });
 
     await refreshLiveOrders();
@@ -2024,6 +2100,7 @@ export function OrderScreenLive({
             router.push(`/orders/table/${encodeURIComponent(table.number)}`);
           }}
           onTakeaway={() => setOrderType("takeaway")}
+          onOrderAction={(action, orderId, table) => void handleTableOrderAction(action, orderId, table)}
         />
       ) : null}
       {!showTableBoard ? (
@@ -2549,13 +2626,16 @@ export function OrderScreenLive({
                       paymentMethod ? "border-border-subtle text-text-primary" : "border-amber-300 text-text-muted"
                     ].join(" ")}
                     value={paymentMethod}
-                    onChange={(event) => setPaymentMethod(event.target.value as "" | "counter" | "room")}
+                    onChange={(event) => setPaymentMethod(event.target.value as "" | "cash" | "upi" | "card" | "split" | "room")}
                     aria-label="How the customer pays"
                   >
                     <option value="" disabled>
                       Choose how to pay…
                     </option>
-                    <option value="counter">Cash / Paytm EDC / Split</option>
+                    <option value="cash">Cash</option>
+                    <option value="upi">UPI</option>
+                    <option value="card">Card</option>
+                    <option value="split">Split (Cash / UPI / Card)</option>
                     <option value="room">Charge to room</option>
                   </select>
                 ) : null}
@@ -2958,7 +3038,13 @@ export function OrderScreenLive({
                     {checkoutPaymentStatus === "paid" ? "Processing…" : "Saving…"}
                   </span>
                 ) : checkoutPaymentStatus === "paid" ? (
-                  paymentMethod === "room" ? "Charge to room & print" : paymentMethod === "counter" ? "Place order & take payment" : "Charge & print bill"
+                  paymentMethod === "room"
+                    ? "Charge to room & print"
+                    : paymentMethod === "cash" || paymentMethod === "upi" || paymentMethod === "card"
+                      ? `Paid by ${paymentMethod === "cash" ? "Cash" : paymentMethod.toUpperCase()} & print`
+                      : paymentMethod === "split"
+                        ? "Place order & split payment"
+                        : "Charge & print bill"
                 ) : runningOrder ? (
                   `Add to ${runningOrder.orderNumber}`
                 ) : (
@@ -2995,11 +3081,176 @@ export function OrderScreenLive({
         );
       })()}
 
+      {/* Order summary (from a table card on the floor) */}
+      <Modal
+        open={summaryView !== null}
+        onClose={() => setSummaryView(null)}
+        title={summaryView ? `Table ${summaryView.tableNo} · ${summaryView.order.orderNumber}` : "Order"}
+        description={
+          summaryView
+            ? [
+                summaryView.order.tokenNumber ? `Token #${summaryView.order.tokenNumber}` : "",
+                (summaryView.order as unknown as { waiterName?: string }).waiterName
+                  ? `Waiter: ${(summaryView.order as unknown as { waiterName?: string }).waiterName}`
+                  : "",
+                summaryView.order.createdAt
+                  ? new Date(summaryView.order.createdAt).toLocaleString("en-IN", {
+                      day: "2-digit",
+                      month: "short",
+                      hour: "2-digit",
+                      minute: "2-digit"
+                    })
+                  : ""
+              ]
+                .filter(Boolean)
+                .join(" · ")
+            : undefined
+        }
+        className="max-w-lg"
+      >
+        {summaryView ? (
+          <div className="space-y-4">
+            <div className="flex flex-wrap gap-2">
+              <Badge variant={summaryView.order.status === "completed" ? "success" : "neutral"} className="capitalize">
+                {summaryView.order.status}
+              </Badge>
+              <Badge
+                variant={summaryView.order.paymentStatus === "paid" ? "success" : "warning"}
+                className="capitalize"
+              >
+                {summaryView.order.paymentStatus}
+              </Badge>
+            </div>
+
+            <div className="rounded-2xl border border-border-subtle bg-bg-surface p-3">
+              {(summaryView.order.items ?? []).length === 0 ? (
+                <p className="text-sm text-text-secondary">No items on this order.</p>
+              ) : (
+                <ul className="divide-y divide-border-subtle">
+                  {(summaryView.order.items ?? []).map((item, index) => (
+                    <li key={`${item.nameSnapshot}-${index}`} className="flex items-start justify-between gap-3 py-2 text-sm">
+                      <div className="min-w-0">
+                        <p className="font-medium text-text-primary">
+                          {item.quantity} × {item.nameSnapshot}
+                        </p>
+                        {item.notes ? <p className="text-xs text-text-muted">{item.notes}</p> : null}
+                      </div>
+                      <span className="shrink-0 tabular-nums text-text-secondary">
+                        {item.isComplimentary ? (
+                          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-700">NC</span>
+                        ) : (
+                          formatCurrency(item.lineTotal ?? 0)
+                        )}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="space-y-1.5 rounded-2xl border border-border-subtle bg-white p-3 text-sm">
+              <div className="flex justify-between text-text-secondary">
+                <span>Subtotal</span>
+                <span className="tabular-nums">{formatCurrency(summaryView.order.pricing?.subtotal ?? 0)}</span>
+              </div>
+              {(summaryView.order.complimentaryTotal ?? 0) > 0 ? (
+                <div className="flex justify-between text-amber-700">
+                  <span>NC (not charged){summaryView.order.ncReason ? ` · ${summaryView.order.ncReason}` : ""}</span>
+                  <span className="tabular-nums">{formatCurrency(summaryView.order.complimentaryTotal ?? 0)}</span>
+                </div>
+              ) : null}
+              {(summaryView.order.pricing?.tax ?? 0) > 0 ? (
+                <div className="flex justify-between text-text-secondary">
+                  <span>Tax</span>
+                  <span className="tabular-nums">{formatCurrency(summaryView.order.pricing?.tax ?? 0)}</span>
+                </div>
+              ) : null}
+              {(summaryView.order.pricing?.discount ?? 0) > 0 ? (
+                <div className="flex justify-between text-emerald-700">
+                  <span>Discount{summaryView.order.discountPercent ? ` (${summaryView.order.discountPercent}%)` : ""}</span>
+                  <span className="tabular-nums">−{formatCurrency(summaryView.order.pricing?.discount ?? 0)}</span>
+                </div>
+              ) : null}
+              <div className="flex justify-between border-t border-border-subtle pt-2 text-base font-bold text-text-primary">
+                <span>Total</span>
+                <span className="tabular-nums">{formatCurrency(summaryView.order.pricing?.grandTotal ?? 0)}</span>
+              </div>
+              {summaryView.paidPaise > 0 ? (
+                <div className="flex justify-between text-emerald-700">
+                  <span>Paid</span>
+                  <span className="tabular-nums">{formatCurrency(summaryView.paidPaise / 100)}</span>
+                </div>
+              ) : null}
+              {summaryView.order.paymentStatus !== "paid" ? (
+                <div className="flex justify-between font-semibold text-text-primary">
+                  <span>Remaining</span>
+                  <span className="tabular-nums">{formatCurrency(summaryView.remainingPaise / 100)}</span>
+                </div>
+              ) : null}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <Button
+                variant="secondary"
+                className="h-11 rounded-2xl"
+                onClick={() =>
+                  void printInvoice(
+                    summaryView.order,
+                    restaurant?.name ?? "Restaurant",
+                    restaurant?.settings?.gstin,
+                    (restaurant as any)?.id || (restaurant as any)?._id
+                  )
+                }
+              >
+                Print bill
+              </Button>
+              <Button
+                variant="secondary"
+                className="h-11 rounded-2xl"
+                onClick={() => {
+                  const order = summaryView.order;
+                  setSummaryView(null);
+                  void beginOrderEdit(order);
+                }}
+              >
+                Edit order
+              </Button>
+              <Button
+                variant="secondary"
+                className="h-11 rounded-2xl"
+                disabled={summaryView.order.status === "cancelled" || summaryView.order.paymentStatus === "paid"}
+                onClick={() => {
+                  const tableNumber = summaryView.tableNo;
+                  setSummaryView(null);
+                  router.push(`/orders/table/${encodeURIComponent(tableNumber)}`);
+                }}
+              >
+                Add items
+              </Button>
+              <Button
+                className="h-11 rounded-2xl"
+                disabled={summaryView.order.status === "cancelled" || summaryView.order.paymentStatus === "paid"}
+                onClick={() => {
+                  const id = summaryView.order.id;
+                  setSummaryView(null);
+                  setSettleFromCheckout(false);
+                  setSettleOrderId(id);
+                }}
+              >
+                Settle bill
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+
       <PaymentDialog
         orderId={settleOrderId}
         open={settleOrderId !== null}
+        initialMethod={settleInitialMethod}
         onClose={() => {
           setSettleOrderId(null);
+          setSettleInitialMethod(undefined);
           void refreshLiveOrders();
         }}
         onSettled={(summary) => void handleSettled(summary)}

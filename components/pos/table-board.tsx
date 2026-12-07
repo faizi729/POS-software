@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ShoppingBag, Users } from "lucide-react";
+import { Eye, LogOut, Pencil, Printer, ShoppingBag, Users } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -17,8 +17,16 @@ export type PosTableRow = {
   capacity: number;
   status: TableStatus;
   section: string;
-  currentOrderId: { orderNumber: string; pricing: { grandTotal: number } } | null;
+  currentOrderId: {
+    id?: string;
+    orderNumber: string;
+    status?: string;
+    paymentStatus?: string;
+    pricing: { grandTotal: number };
+  } | null;
 };
+
+export type TableOrderAction = "view" | "print" | "edit";
 
 type FloorRow = { id: string; name: string };
 
@@ -43,10 +51,13 @@ const inputClass =
 /** Petpooja-style floor: pick a table first, then the menu opens for it. */
 export function TableBoard({
   onSelect,
-  onTakeaway
+  onTakeaway,
+  onOrderAction
 }: {
   onSelect: (table: PosTableRow) => void;
   onTakeaway: () => void;
+  /** View summary / print bill / edit the running order of a table, without opening the menu. */
+  onOrderAction?: (action: TableOrderAction, orderId: string, table: PosTableRow) => void;
 }) {
   const [tables, setTables] = useState<PosTableRow[]>([]);
   const [floors, setFloors] = useState<FloorRow[]>([]);
@@ -388,12 +399,7 @@ export function TableBoard({
                         </Badge>
                       </div>
                       {table.label ? <p className="mt-2 text-sm text-text-secondary">{table.label}</p> : null}
-                      <div
-                        className={cn(
-                          "mt-3 flex items-center justify-between text-sm text-text-secondary",
-                          table.status === "occupied" ? "pr-20" : ""
-                        )}
-                      >
+                      <div className="mt-3 flex items-center justify-between text-sm text-text-secondary">
                         <span className="inline-flex items-center gap-1.5">
                           <Users className="h-4 w-4" /> {table.capacity}
                         </span>
@@ -406,15 +412,37 @@ export function TableBoard({
                       </div>
                     </button>
                     {table.status === "occupied" ? (
-                      <button
-                        type="button"
-                        disabled={pendingId === table.id}
-                        onClick={() => void releaseTable(table)}
-                        className="absolute bottom-3 right-3 cursor-pointer rounded-lg border border-border-subtle bg-white px-2.5 py-1 text-[11px] font-semibold text-text-secondary transition hover:border-border-strong disabled:opacity-50"
-                        title="Free this table; its open bill stays in Orders"
-                      >
-                        {pendingId === table.id ? "…" : "Release"}
-                      </button>
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        {table.currentOrderId?.id && onOrderAction
+                          ? (
+                              [
+                                { action: "view", label: "View order", Icon: Eye },
+                                { action: "print", label: "Print bill", Icon: Printer },
+                                { action: "edit", label: "Edit", Icon: Pencil }
+                              ] as const
+                            ).map(({ action, label, Icon }) => (
+                              <button
+                                key={action}
+                                type="button"
+                                onClick={() => onOrderAction(action, table.currentOrderId!.id!, table)}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border-subtle bg-white px-2.5 py-1.5 text-xs font-semibold text-text-primary transition hover:border-border-strong"
+                              >
+                                <Icon className="h-3.5 w-3.5" />
+                                {label}
+                              </button>
+                            ))
+                          : null}
+                        <button
+                          type="button"
+                          disabled={pendingId === table.id}
+                          onClick={() => void releaseTable(table)}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border-subtle bg-white px-2.5 py-1.5 text-xs font-semibold text-text-primary transition hover:border-border-strong disabled:opacity-50"
+                          title="Free this table; its open bill stays in Orders"
+                        >
+                          <LogOut className="h-3.5 w-3.5" />
+                          {pendingId === table.id ? "Releasing…" : "Release"}
+                        </button>
+                      </div>
                     ) : null}
                   </div>
                 ))}

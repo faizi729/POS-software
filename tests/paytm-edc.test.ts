@@ -29,7 +29,18 @@ const accepted = { head: {}, body: { resultInfo: { resultStatus: "A", resultCode
 test("config: missing env disables EDC instead of half-working", () => {
   assert.equal(readPaytmConfig({}), null);
   assert.equal(readPaytmConfig({ PAYTM_POS_BASE_URL: "x", PAYTM_MID: "m", PAYTM_TID: "t", PAYTM_CHANNEL_ID: "c" }), null);
+  const full = {
+    PAYTM_POS_BASE_URL: "https://stage.example/",
+    PAYTM_MID: "m",
+    PAYTM_TID: "t",
+    PAYTM_CHANNEL_ID: "c",
+    PAYTM_MERCHANT_KEY: "k"
+  };
+  // Paused unless explicitly switched on, even with every key present.
+  assert.equal(readPaytmConfig(full), null);
+  assert.equal(readPaytmConfig({ ...full, PAYTM_EDC_ENABLED: "false" }), null);
   const ok = readPaytmConfig({
+    PAYTM_EDC_ENABLED: "true",
     PAYTM_POS_BASE_URL: "https://stage.example/",
     PAYTM_MID: "m",
     PAYTM_TID: "t",

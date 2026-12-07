@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Banknote, CheckCircle2, CreditCard, Loader2, RefreshCw, Split, XCircle } from "lucide-react";
+import { Banknote, CheckCircle2, CreditCard, Loader2, RefreshCw, Smartphone, Split, TabletSmartphone, XCircle } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -38,7 +38,14 @@ export type PaymentSummaryView = {
 
 type Attempt = { id: string; status: string; amountPaise: number; attemptNo: number; message: string; reference: string };
 
-type Method = "" | "cash" | "edc" | "split";
+type Method = "" | "cash" | "upi" | "card" | "edc" | "split";
+type CounterMethod = "cash" | "upi" | "card";
+/** One part of a split bill. Method is never preselected. */
+type SplitPart = { method: "" | CounterMethod | "edc"; amount: string; done: boolean };
+const emptyParts = (): SplitPart[] => [
+  { method: "", amount: "", done: false },
+  { method: "", amount: "", done: false }
+];
 
 const PENDING = ["initiated", "sent_to_device", "unknown"];
 const POLL_MS = 2500;
@@ -82,11 +89,14 @@ export function PaymentDialog({
   orderId,
   open,
   onClose,
-  onSettled
+  onSettled,
+  initialMethod
 }: {
   orderId: string | null;
   open: boolean;
   onClose: () => void;
+  /** Opens straight on this method when the cashier already chose it (e.g. "Split" at checkout). */
+  initialMethod?: "split";
   /** Called once when the bill becomes fully paid. */
   onSettled: (summary: PaymentSummaryView) => void;
 }) {
@@ -97,9 +107,11 @@ export function PaymentDialog({
   const [error, setError] = useState("");
 
   const [tendered, setTendered] = useState("");
+  const [reference, setReference] = useState("");
   const [edcAmount, setEdcAmount] = useState("");
-  const [splitEdc, setSplitEdc] = useState("");
-  const [splitCash, setSplitCash] = useState("");
+  const [parts, setParts] = useState<SplitPart[]>(emptyParts);
+  /** Which split part is currently on the Paytm machine. */
+  const [edcPartIdx, setEdcPartIdx] = useState<number | null>(null);
 
   const [attempt, setAttempt] = useState<Attempt | null>(null);
   const [pollStartedAt, setPollStartedAt] = useState<number | null>(null);
@@ -131,6 +143,7 @@ export function PaymentDialog({
     setError("");
     setMethod("");
     setTendered("");
+    setReference("");
     setAttempt(null);
     setClientTimedOut(false);
     let cancelled = false;
@@ -142,8 +155,8 @@ export function PaymentDialog({
         settledRef.current = data.paymentStatus === "paid";
         applySummary(data);
         setEdcAmount(toText(data.remainingPaise));
-        setSplitEdc("");
-        setSplitCash("");
+        setParts(emptyParts());
+        setEdcPartIdx(null);
         const pending = [...data.payments].reverse().find((row) => row.method === "paytm_edc" && PENDING.includes(row.status));
         if (pending) {
           setMethod("edc");
@@ -156,6 +169,8 @@ export function PaymentDialog({
             reference: pending.reference
           });
           setPollStartedAt(Date.now());
+        } else if (initialMethod === "split" && data.paymentStatus !== "paid" && data.remainingPaise >= 2) {
+          setMethod("split");
         }
       } catch (err) {
         if (!cancelled) setLoadError(err instanceof Error ? err.message : "Could not load the bill");
@@ -164,7 +179,7 @@ export function PaymentDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, orderId, applySummary]);
+  }, [open, orderId, applySummary, initialMethod]);
 
   const checkStatus = useCallback(async () => {
     if (!orderId || !attempt || checkingRef.current) return;
@@ -200,27 +215,34 @@ export function PaymentDialog({
     return () => clearInterval(timer);
   }, [open, attempt, attemptPending, clientTimedOut, pollStartedAt, checkStatus]);
 
-  async function payCash(amountPaise: number, tenderedPaise?: number) {
-    if (!orderId) return;
+  /** Cash / UPI / Card taken at the counter (UPI on the restaurant QR, card on its own machine). */
+  async function payCounter(payMethod: CounterMethod, amountPaise: number, tenderedPaise?: number, ref?: string): Promise<boolean> {
+    if (!orderId) return false;
     setBusy(true);
     setError("");
     try {
       const data = await api<{ changePaise: number; summary: PaymentSummaryView }>(`/api/orders/${orderId}/payments/cash`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ amountPaise, ...(tenderedPaise !== undefined ? { tenderedPaise } : {}) })
+        body: JSON.stringify({
+          method: payMethod,
+          amountPaise,
+          ...(payMethod === "cash" && tenderedPaise !== undefined ? { tenderedPaise } : {}),
+          ...(payMethod !== "cash" && ref?.trim() ? { reference: ref.trim() } : {})
+        })
       });
-      toast.success("Cash recorded", {
+      toast.success(`${METHOD_LABEL[payMethod]} recorded`, {
         message: data.changePaise > 0 ? `Give back ${rupees(data.changePaise)} change` : rupees(amountPaise),
         durationMs: 3200
       });
       setTendered("");
+      setReference("");
       applySummary(data.summary);
       setEdcAmount(toText(data.summary.remainingPaise));
-      setSplitEdc("");
-      setSplitCash("");
+      return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not record cash");
+      setError(err instanceof Error ? err.message : "Could not record the payment");
+      return false;
     } finally {
       setBusy(false);
     }
@@ -276,26 +298,47 @@ export function PaymentDialog({
   const edcPaise = toPaise(edcAmount);
   const edcInvalid = edcPaise === null || edcPaise <= 0 || edcPaise > remaining;
 
-  const splitEdcPaise = toPaise(splitEdc);
-  const splitCashPaise = toPaise(splitCash);
-  const splitInvalid =
-    splitEdcPaise === null ||
-    splitCashPaise === null ||
-    splitEdcPaise <= 0 ||
-    splitCashPaise <= 0 ||
-    splitEdcPaise + splitCashPaise !== remaining;
+  // Split: the parts still to pay must add up to exactly what is left on the bill.
+  const openParts = parts.filter((part) => !part.done);
+  const openSumPaise = openParts.reduce((sum, part) => sum + (toPaise(part.amount) ?? 0), 0);
+  const splitAmountsOk =
+    openParts.length > 0 &&
+    openParts.every((part) => {
+      const value = toPaise(part.amount);
+      return value !== null && value > 0;
+    }) &&
+    openSumPaise === remaining;
 
-  /** Split inputs are linked: typing one side fills the other with the remainder. */
-  function onSplitChange(side: "edc" | "cash", text: string) {
-    const value = toPaise(text);
-    const other = value === null ? "" : toText(Math.max(0, remaining - value));
-    if (side === "edc") {
-      setSplitEdc(text);
-      setSplitCash(other);
-    } else {
-      setSplitCash(text);
-      setSplitEdc(other);
+  /** Split amounts are linked: typing one part fills the other (if still open) with the rest. */
+  function onSplitAmount(index: number, text: string) {
+    setParts((prev) => {
+      const next = prev.map((part) => ({ ...part }));
+      next[index].amount = text;
+      const otherIdx = index === 0 ? 1 : 0;
+      if (!next[otherIdx].done) {
+        const value = toPaise(text);
+        next[otherIdx].amount = value === null ? "" : toText(Math.max(0, remaining - value));
+      }
+      return next;
+    });
+  }
+
+  function setPartMethod(index: number, partMethod: SplitPart["method"]) {
+    setParts((prev) => prev.map((part, i) => (i === index ? { ...part, method: partMethod } : part)));
+    setError("");
+  }
+
+  async function paySplitPart(index: number) {
+    const part = parts[index];
+    const amountPaise = toPaise(part.amount);
+    if (!part.method || part.done || amountPaise === null || amountPaise <= 0 || !splitAmountsOk) return;
+    if (part.method === "edc") {
+      setEdcPartIdx(index);
+      await startEdc(amountPaise);
+      return;
     }
+    const done = await payCounter(part.method, amountPaise);
+    if (done) setParts((prev) => prev.map((p, i) => (i === index ? { ...p, done: true } : p)));
   }
 
   const edcEnabled = summary?.edcEnabled !== false;
@@ -309,10 +352,11 @@ export function PaymentDialog({
       onClick={() => {
         setMethod(value);
         setError("");
+        setReference("");
         if (value === "edc") setEdcAmount(toText(remaining));
         if (value === "split") {
-          setSplitEdc("");
-          setSplitCash("");
+          setParts(emptyParts());
+          setEdcPartIdx(null);
         }
       }}
       aria-pressed={method === value}
@@ -379,14 +423,14 @@ export function PaymentDialog({
               {/* Step 1: method — nothing preselected */}
               <div>
                 <p className="mb-2 text-sm font-semibold text-text-primary">1. How is the customer paying?</p>
-                <div className="grid grid-cols-3 gap-2">
+                <div className={["grid gap-2", edcEnabled ? "grid-cols-3 sm:grid-cols-5" : "grid-cols-4"].join(" ")}>
                   {methodButton("cash", "Cash", Banknote)}
-                  {methodButton("edc", "Paytm EDC", CreditCard, !edcEnabled)}
-                  {methodButton("split", "Split", Split, !edcEnabled || remaining < 2)}
+                  {methodButton("upi", "UPI", Smartphone)}
+                  {methodButton("card", "Card", CreditCard)}
+                  {/* Paytm EDC is paused unless PAYTM_EDC_ENABLED=true on the server. */}
+                  {edcEnabled ? methodButton("edc", "Paytm EDC", TabletSmartphone) : null}
+                  {methodButton("split", "Split", Split, remaining < 2)}
                 </div>
-                {!edcEnabled ? (
-                  <p className="mt-1 text-[11px] text-text-muted">Paytm EDC is not set up on the server — cash only.</p>
-                ) : null}
               </div>
 
               {/* Step 2 */}
@@ -414,9 +458,42 @@ export function PaymentDialog({
                     className="h-12 w-full rounded-2xl"
                     disabled={busy || cashInvalid || remaining <= 0}
                     aria-busy={busy}
-                    onClick={() => void payCash(remaining, tenderedPaise ?? undefined)}
+                    onClick={() => void payCounter("cash", remaining, tenderedPaise ?? undefined)}
                   >
                     {busy ? "Saving…" : `Confirm cash ${rupees(remaining)}`}
+                  </Button>
+                </div>
+              ) : null}
+
+              {method === "upi" || method === "card" ? (
+                <div className="space-y-3 rounded-2xl border border-border-subtle bg-white p-4">
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-text-secondary">{method === "upi" ? "UPI amount" : "Card amount"}</span>
+                    <span className="text-lg font-bold tabular-nums">{rupees(remaining)}</span>
+                  </div>
+                  <p className="text-xs text-text-secondary">
+                    {method === "upi"
+                      ? "Let the customer scan your UPI QR. Confirm only after you see the payment received."
+                      : "Take the card on your card machine. Confirm only after the slip shows approved."}
+                  </p>
+                  <label className="block space-y-1">
+                    <span className="text-xs font-semibold text-text-secondary">
+                      {method === "upi" ? "UPI ref / UTR (optional)" : "Card slip ref / last 4 digits (optional)"}
+                    </span>
+                    <Input
+                      className="h-12 rounded-xl text-lg"
+                      maxLength={60}
+                      value={reference}
+                      onChange={(e) => setReference(e.target.value)}
+                    />
+                  </label>
+                  <Button
+                    className="h-12 w-full rounded-2xl"
+                    disabled={busy || remaining <= 0}
+                    aria-busy={busy}
+                    onClick={() => void payCounter(method, remaining, undefined, reference)}
+                  >
+                    {busy ? "Saving…" : `Confirm ${METHOD_LABEL[method]} ${rupees(remaining)} received`}
                   </Button>
                 </div>
               ) : null}
@@ -449,39 +526,79 @@ export function PaymentDialog({
               {method === "split" && !attempt ? (
                 <div className="space-y-3 rounded-2xl border border-border-subtle bg-white p-4">
                   <p className="text-xs text-text-secondary">
-                    Type one part — the other fills in. Both must add up to {rupees(remaining)}.
+                    Choose how each part is paid and type one amount — the other fills in. Together they must make {rupees(remaining)}.
                   </p>
-                  <div className="grid grid-cols-2 gap-3">
-                    <label className="block space-y-1">
-                      <span className="text-xs font-semibold text-text-secondary">Paytm EDC</span>
-                      <Input className="h-12 rounded-xl text-lg" inputMode="decimal" value={splitEdc} onChange={(e) => onSplitChange("edc", e.target.value)} />
-                    </label>
-                    <label className="block space-y-1">
-                      <span className="text-xs font-semibold text-text-secondary">Cash</span>
-                      <Input className="h-12 rounded-xl text-lg" inputMode="decimal" value={splitCash} onChange={(e) => onSplitChange("cash", e.target.value)} />
-                    </label>
-                  </div>
-                  {splitInvalid && (splitEdc.trim() || splitCash.trim()) ? (
-                    <p className="text-xs text-red-600">Both parts must be more than ₹0 and add up to {rupees(remaining)}</p>
+                  {parts.map((part, index) => {
+                    const partPaise = toPaise(part.amount);
+                    const choices: Array<[SplitPart["method"], string]> = [
+                      ["cash", "Cash"],
+                      ["upi", "UPI"],
+                      ["card", "Card"],
+                      ...(edcEnabled ? ([["edc", "Paytm EDC"]] as Array<[SplitPart["method"], string]>) : [])
+                    ];
+                    return (
+                      <div key={index} className="space-y-2 rounded-xl border border-border-subtle p-3">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-semibold uppercase tracking-wide text-text-secondary">Part {index + 1}</span>
+                          {part.done ? <Badge variant="success">Paid</Badge> : null}
+                        </div>
+                        {part.done ? (
+                          <p className="text-sm text-text-primary">
+                            {part.method === "edc" ? "Paytm EDC" : METHOD_LABEL[part.method] ?? part.method} · {rupees(partPaise ?? 0)}
+                          </p>
+                        ) : (
+                          <>
+                            <div className="flex flex-wrap gap-1.5">
+                              {choices.map(([value, label]) => (
+                                <button
+                                  key={value}
+                                  type="button"
+                                  disabled={busy}
+                                  aria-pressed={part.method === value}
+                                  onClick={() => setPartMethod(index, value)}
+                                  className={[
+                                    "cursor-pointer rounded-lg border px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50",
+                                    part.method === value
+                                      ? "border-text-primary bg-text-primary text-white"
+                                      : "border-border-subtle bg-white text-text-primary hover:border-border-strong"
+                                  ].join(" ")}
+                                >
+                                  {label}
+                                </button>
+                              ))}
+                            </div>
+                            <div className="flex gap-2">
+                              <Input
+                                className="h-11 flex-1 rounded-xl text-lg"
+                                inputMode="decimal"
+                                placeholder="Amount"
+                                value={part.amount}
+                                onChange={(e) => onSplitAmount(index, e.target.value)}
+                              />
+                              <Button
+                                className="h-11 rounded-xl"
+                                disabled={busy || !part.method || !splitAmountsOk}
+                                aria-busy={busy}
+                                onClick={() => void paySplitPart(index)}
+                              >
+                                {part.method === "edc"
+                                  ? "Send to Paytm"
+                                  : part.method
+                                    ? `Take ${METHOD_LABEL[part.method]}`
+                                    : "Choose method"}
+                              </Button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })}
+                  {!splitAmountsOk && openParts.some((part) => part.amount.trim()) ? (
+                    <p className="text-xs text-red-600">Each part must be more than ₹0 and together make {rupees(remaining)}</p>
                   ) : null}
-                  <div className="grid grid-cols-2 gap-3">
-                    <Button
-                      className="h-12 rounded-2xl"
-                      disabled={busy || splitInvalid}
-                      onClick={() => splitEdcPaise && void startEdc(splitEdcPaise)}
-                    >
-                      Send {splitEdcPaise && !splitInvalid ? rupees(splitEdcPaise) : ""} to Paytm
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      className="h-12 rounded-2xl"
-                      disabled={busy || splitInvalid}
-                      onClick={() => splitCashPaise && void payCash(splitCashPaise)}
-                    >
-                      Take {splitCashPaise && !splitInvalid ? rupees(splitCashPaise) : ""} cash
-                    </Button>
-                  </div>
-                  <p className="text-[11px] text-text-muted">Either part can go first — the rest stays due on the bill.</p>
+                  <p className="text-[11px] text-text-muted">
+                    UPI / Card: confirm only after you see the money received. Either part can go first — the rest stays due on the bill.
+                  </p>
                 </div>
               ) : null}
 
@@ -553,10 +670,15 @@ export function PaymentDialog({
                         className="h-11 rounded-xl"
                         disabled={busy || remaining <= 0}
                         onClick={() => {
+                          const inSplit = method === "split" && edcPartIdx !== null;
+                          if (inSplit && attempt.status === "completed") {
+                            setParts((prev) => prev.map((p, i) => (i === edcPartIdx ? { ...p, done: true } : p)));
+                          }
+                          setEdcPartIdx(null);
                           setAttempt(null);
                           setError("");
                           setClientTimedOut(false);
-                          setMethod("");
+                          if (!inSplit) setMethod("");
                         }}
                       >
                         {attempt.status === "completed" ? "Take the rest" : "Try again / another method"}
@@ -580,7 +702,7 @@ export function PaymentDialog({
                     <span className="min-w-0 truncate text-text-primary">
                       {METHOD_LABEL[row.method] ?? row.method} · {rupees(row.amountPaise)}
                       {row.changePaise ? <span className="text-xs text-text-muted"> (change {rupees(row.changePaise)})</span> : null}
-                      {row.reference && row.method === "paytm_edc" ? (
+                      {row.reference && row.method !== "cash" && !/^(UPI|CARD)-\d+$/.test(row.reference) ? (
                         <span className="text-xs text-text-muted"> · Ref {row.reference}</span>
                       ) : null}
                     </span>

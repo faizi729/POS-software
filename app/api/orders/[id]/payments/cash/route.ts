@@ -14,13 +14,20 @@ import { PaymentRuleError, claimOnOrder, getPaymentSummary } from "@/server/serv
 type Ctx = { params: Promise<{ id: string }> };
 
 const schema = z.object({
+  /** Counter payment method. UPI / Card are taken on the restaurant's own QR / card machine. */
+  method: z.enum(["cash", "upi", "card"]).default("cash"),
   /** Amount applied to the bill, integer paise. */
   amountPaise: z.number().int().positive(),
-  /** Cash handed over by the customer (optional), integer paise. */
-  tenderedPaise: z.number().int().nonnegative().optional()
+  /** Cash handed over by the customer (cash only, optional), integer paise. */
+  tenderedPaise: z.number().int().nonnegative().optional(),
+  /** UPI / card reference (optional), e.g. UTR or last digits of the slip. */
+  reference: z.string().trim().max(60).optional()
 });
 
-/** Record a cash payment on a POS bill (full, or the cash half of a split). */
+/**
+ * Record a counter payment (Cash / UPI / Card) on a POS bill — full amount or part of it.
+ * Path kept as /cash for compatibility; the method comes from the body.
+ */
 export async function POST(request: NextRequest, ctx: Ctx) {
   try {
     return await withAuth<Ctx>(["owner", "manager", "cashier"], async (req, context, session) => {
@@ -31,7 +38,9 @@ export async function POST(request: NextRequest, ctx: Ctx) {
 
       const parsed = schema.safeParse(await req.json().catch(() => ({})));
       if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Invalid input", 422);
-      const { amountPaise, tenderedPaise } = parsed.data;
+      const { method, amountPaise, reference } = parsed.data;
+      // Tendered / change only make sense for cash.
+      const tenderedPaise = method === "cash" ? parsed.data.tenderedPaise : undefined;
 
       // Amount due always comes from the DB, never from the client.
       const order = await Order.findOne({ _id: id, restaurantId: session.restaurantId })
@@ -61,13 +70,13 @@ export async function POST(request: NextRequest, ctx: Ctx) {
               {
                 restaurantId: session.restaurantId,
                 orderId: id,
-                method: "cash",
+                method,
                 status: "completed",
                 amount: paiseToRupees(amountPaise),
                 amountPaise,
                 tenderedPaise: tenderedPaise ?? undefined,
                 changePaise: tenderedPaise !== undefined ? change.changePaise : undefined,
-                reference: `CASH-${Date.now()}`,
+                reference: reference || `${method.toUpperCase()}-${Date.now()}`,
                 receivedBy: session.userId,
                 paidAt: new Date()
               }

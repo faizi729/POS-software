@@ -29,8 +29,12 @@ export type PaytmConfig = {
   version?: string;
 };
 
-/** Reads config from env; null when any required value is missing (feature disabled). */
+/**
+ * Reads config from env; null (feature OFF) unless PAYTM_EDC_ENABLED=true AND every
+ * required value is present. Paused by default — the counter uses Cash / UPI / Card.
+ */
 export function readPaytmConfig(env: Record<string, string | undefined> = process.env): PaytmConfig | null {
+  if ((env.PAYTM_EDC_ENABLED ?? "").trim().toLowerCase() !== "true") return null;
   const baseUrl = (env.PAYTM_POS_BASE_URL ?? "").trim().replace(/\/+$/, "");
   const mid = (env.PAYTM_MID ?? "").trim();
   const tid = (env.PAYTM_TID ?? "").trim();
